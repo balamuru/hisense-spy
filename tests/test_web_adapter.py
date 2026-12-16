@@ -37,10 +37,14 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
     app = create_app(sqlite_path=db_path, live_sink=bus)
     client = TestClient(app)
 
-    # HTML index
+    # HTML index includes 4-tab accessible structure
     r_idx = client.get("/")
     assert r_idx.status_code == 200
     assert "hisense-spy" in r_idx.text
+    assert 'role="tablist"' in r_idx.text
+    assert r_idx.text.count('role="tab"') == 4
+    assert r_idx.text.count('role="tabpanel"') == 4
+    assert 'hidden="until-found"' in r_idx.text
 
     for path in (
         "/api/health",

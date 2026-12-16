@@ -134,6 +134,92 @@ function renderTrendChart(timeseries, powerHistory, metric) {
   meta.textContent = `Buckets: ${timeseries.length} hourly | Total: ${fmt(totalVal)} | Peak: ${fmt(maxVal)}/hr | Avg: ${fmt(avgVal)}/hr`;
 }
 
+function renderCategoryBars(categories) {
+  const el = document.getElementById("category-bars");
+  const entries = Object.entries(categories || {})
+    .map(([cat, v]) => ({
+      cat,
+      tx: Number(v.tx_bytes || 0),
+      rx: Number(v.rx_bytes || 0),
+      uids: Number(v.uids || 0),
+    }))
+    .sort((a, b) => b.tx - a.tx);
+  if (!entries.length) {
+    el.innerHTML = '<p class="muted">No category traffic data yet.</p>';
+    return;
+  }
+  const maxTx = Math.max(...entries.map((e) => e.tx), 1);
+  el.innerHTML = entries
+    .map((e) => {
+      const pct = Math.max(2, (e.tx / maxTx) * 100);
+      return `<div class="cat-bar-row">
+        <span class="badge badge-${escapeHtml(e.cat)}">${escapeHtml(e.cat)}</span>
+        <div class="cat-bar-track" title="TX: ${fmtBytes(e.tx)} / RX: ${fmtBytes(e.rx)}">
+          <div class="cat-bar-fill cat-${escapeHtml(e.cat)}" style="width: ${pct.toFixed(1)}%"></div>
+        </div>
+        <span class="mono">${fmtBytes(e.tx)} TX</span>
+      </div>`;
+    })
+    .join("");
+}
+
+function initTabs() {
+  const container = document.getElementById("dashboard-tabs");
+  if (!container) return;
+  const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
+  const panels = Array.from(container.querySelectorAll('[role="tabpanel"]'));
+
+  function selectTab(targetTab, { moveFocus = false } = {}) {
+    for (const t of tabs) {
+      const active = t === targetTab;
+      t.setAttribute("aria-selected", active ? "true" : "false");
+      t.tabIndex = active ? 0 : -1;
+      t.toggleAttribute("focusgroupstart", active);
+    }
+    for (const p of panels) {
+      const active = p.getAttribute("aria-labelledby") === targetTab.id;
+      if (active) {
+        p.removeAttribute("hidden");
+        p.tabIndex = 0;
+      } else {
+        p.setAttribute("hidden", "until-found");
+        p.removeAttribute("tabindex");
+      }
+    }
+    targetTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (moveFocus) targetTab.focus();
+  }
+
+  for (const t of tabs) {
+    t.addEventListener("click", () => selectTab(t));
+    t.addEventListener("keydown", (ev) => {
+      const idx = tabs.indexOf(t);
+      if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        selectTab(tabs[(idx + 1) % tabs.length], { moveFocus: true });
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        selectTab(tabs[(idx - 1 + tabs.length) % tabs.length], { moveFocus: true });
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        selectTab(tabs[0], { moveFocus: true });
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        selectTab(tabs[tabs.length - 1], { moveFocus: true });
+      }
+    });
+  }
+
+  // Sync tab selection when browser Find-in-Page matches hidden="until-found" content
+  for (const p of panels) {
+    p.addEventListener("beforematch", () => {
+      const ownerId = p.getAttribute("aria-labelledby");
+      const owner = tabs.find((t) => t.id === ownerId);
+      if (owner) selectTab(owner);
+    });
+  }
+}
+
 function escapeHtml(s) {
   return String(s ?? "")
     .replaceAll("&", "&amp;")
@@ -209,6 +295,7 @@ async function refreshAll() {
 
   const metric = document.getElementById("trend-metric").value || "tx_bytes";
   renderTrendChart(overview.timeseries || [], overview.power_history || [], metric);
+  renderCategoryBars(overview.categories || {});
 
   // Actionable Insights & Alerts
   const insightsEl = document.getElementById("insights-list");
@@ -364,5 +451,6 @@ document.getElementById("chk-show-lan").addEventListener("change", () => {
   refreshAll().catch(console.error);
 });
 
+initTabs();
 refreshAll().catch(console.error);
 connectStream();

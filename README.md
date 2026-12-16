@@ -28,7 +28,7 @@ Built around a **zero-dependency Python core library** with pluggable sinks and 
 
 ```text
 Hisense Smart Google TV (LAN ADB :5555 + Cast :8008)
-        │  Read-only command allowlist (fast 15s / slow 300s)
+        │  Read-only allowlist (adaptive 60s awake / 180s standby / 1800s slow audit)
         ▼
   Core Library (src/hisense_spy — Python stdlib only)
     • Pure Parsers (netstats, /proc/net/*, power, packages, settings, jobs, appops)
@@ -183,7 +183,7 @@ No `.env` file is required — all settings have defaults (see [.env.example](.e
 | `DEVICE_STATE_PATH` | `./data/device_state.json` | Persisted runtime TV state (last known IP, UUID, model) — `/data/device_state.json` in Docker |
 | `ADB_BINARY` | `auto` | Checks `HISENSE_SPY_ADB`, `./.tools/platform-tools/adb`, then system `PATH` (`/usr/bin/adb` in Docker) |
 | `ADB_KEYS_DIR` | *(empty locally; `/data` in Docker)* | Directory whose `.android/adbkey*` holds ADB RSA keys (empty uses `~/.android` locally) |
-| `POLL_FAST_SEC` / `POLL_SLOW_SEC` | `15` / `300` | Tiered polling intervals (seconds) |
+| `POLL_FAST_SEC` / `POLL_STANDBY_SEC` / `POLL_SLOW_SEC` | `60` / `180` / `1800` | Gentle adaptive polling intervals (seconds: awake / asleep / full audit) |
 | `ENABLE_RDNS` / `SCRUB_PII` | `true` / `true` | Cached parallel reverse DNS on WAN IPs; mandatory PII scrubbing |
 | `ENABLE_SQLITE` / `SQLITE_PATH` | `true` / `./data/telemetry.db` | WAL-mode SQLite persistence (`RETENTION_DAYS=30`) |
 | `ENABLE_PROMETHEUS` / `PROMETHEUS_PORT` | `true` / `9108` | Prometheus `/metrics` exporter |
@@ -240,7 +240,7 @@ hisense-spy/
 │       ├── prometheus.py           # Optional Prometheus /metrics exporter
 │       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
 ├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
-├── tests/                          # 74 offline pytest assertions + scrubbed TV fixtures
+├── tests/                          # 75 offline pytest assertions + scrubbed TV fixtures
 ├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules
 └── .agents/skills/hisense-tv-spy/  # Living project skill & empirical learnings log
 ```
@@ -265,7 +265,7 @@ hisense-spy/
 
 ## Testing
 
-All 74 automated tests run completely offline using scrubbed fixtures in `tests/fixtures/`:
+All 75 automated tests run completely offline using scrubbed fixtures in `tests/fixtures/`:
 ```bash
 uv run pytest -v
 ```

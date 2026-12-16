@@ -270,8 +270,9 @@ def _cmd_status(args: argparse.Namespace, settings: Settings) -> int:
 def _add_run_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--sqlite", dest="sqlite_path", default=None, help="SQLite DB path")
     p.add_argument("--jsonl", dest="jsonl_path", default=None, help="Enable JSONL sink at path")
-    p.add_argument("--poll-fast", type=float, default=None, help="Fast poll interval (seconds)")
-    p.add_argument("--poll-slow", type=float, default=None, help="Slow poll interval (seconds)")
+    p.add_argument("--poll-fast", type=float, default=None, help="Awake poll interval in seconds (default: 60)")
+    p.add_argument("--poll-standby", type=float, default=None, help="Standby/Asleep poll interval in seconds (default: 180)")
+    p.add_argument("--poll-slow", type=float, default=None, help="Slow audit poll interval in seconds (default: 1800)")
     p.add_argument("--prometheus-port", type=int, default=None, help="Prometheus HTTP port")
     p.add_argument("--no-prometheus", action="store_true", help="Disable Prometheus exporter")
     p.add_argument("--web-port", type=int, default=None, help="Web dashboard HTTP port")
@@ -348,6 +349,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             overrides["enable_jsonl"] = True
         if args.poll_fast is not None:
             overrides["poll_fast_sec"] = args.poll_fast
+        if args.poll_standby is not None:
+            overrides["poll_standby_sec"] = args.poll_standby
         if args.poll_slow is not None:
             overrides["poll_slow_sec"] = args.poll_slow
         if args.prometheus_port is not None:

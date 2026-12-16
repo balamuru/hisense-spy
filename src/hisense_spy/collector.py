@@ -307,19 +307,26 @@ class CollectorEngine:
             self._dispatch_snapshot(snapshot)
             return snapshot
 
+    def next_poll_interval(self, snapshot: TelemetrySnapshot | None = None) -> float:
+        """Return poll interval: gentler cadence while TV is Asleep/Dozing."""
+        snap = snapshot if snapshot is not None else self._latest_snapshot
+        if snap is not None and snap.adb_connected and snap.power.wakefulness != "Awake":
+            return max(self.settings.poll_fast_sec, self.settings.poll_standby_sec)
+        return self.settings.poll_fast_sec
+
     def stop(self) -> None:
         self._stop_event.set()
 
     def run_forever(self, *, max_ticks: int | None = None) -> None:
-        """Continuously poll on `poll_fast_sec` until stopped or max_ticks reached."""
+        """Continuously poll with adaptive awake/standby intervals until stopped."""
         ticks = 0
         self._stop_event.clear()
         while not self._stop_event.is_set():
-            self.collect_once()
+            snap = self.collect_once()
             ticks += 1
             if max_ticks is not None and ticks >= max_ticks:
                 break
-            self._stop_event.wait(timeout=self.settings.poll_fast_sec)
+            self._stop_event.wait(timeout=self.next_poll_interval(snap))
 
     def close(self) -> None:
         self.stop()

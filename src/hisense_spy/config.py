@@ -109,8 +109,9 @@ class Settings:
     adb_timeout_sec: float = 10.0
     adb_keys_dir: str = ""
 
-    poll_fast_sec: float = 15.0
-    poll_slow_sec: float = 300.0
+    poll_fast_sec: float = 60.0
+    poll_standby_sec: float = 180.0
+    poll_slow_sec: float = 1800.0
     reconnect_backoff_min_sec: float = 5.0
     reconnect_backoff_max_sec: float = 60.0
 
@@ -182,6 +183,9 @@ def load_settings(
         adb_keys_dir=str(get_raw("ADB_KEYS_DIR", defaults.adb_keys_dir)),
         poll_fast_sec=_as_float(
             get_raw("POLL_FAST_SEC", defaults.poll_fast_sec), defaults.poll_fast_sec
+        ),
+        poll_standby_sec=_as_float(
+            get_raw("POLL_STANDBY_SEC", defaults.poll_standby_sec), defaults.poll_standby_sec
         ),
         poll_slow_sec=_as_float(
             get_raw("POLL_SLOW_SEC", defaults.poll_slow_sec), defaults.poll_slow_sec

@@ -40,7 +40,7 @@
         <p class="hint" id="m-alerts-sub">High-priority findings</p>
       </article>
       <article class="card">
-        <h2>24h Transmitted / Received</h2>
+        <h2>Transmitted / Received</h2>
         <p class="metric" id="m-tx">—</p>
         <p class="hint" id="m-rx">RX: —</p>
       </article>
@@ -52,186 +52,227 @@
       <article class="card">
         <h2>External WAN Sockets</h2>
         <p class="metric" id="m-sockets">—</p>
-        <p class="hint" id="m-dns-sub">DNS queries logged (24h): —</p>
+        <p class="hint" id="m-dns-sub">DNS queries logged: —</p>
       </article>
     </section>
 
-    <section class="panel" aria-labelledby="insights-heading">
-      <div class="panel-header">
-        <h2 id="insights-heading">Actionable Insights &amp; Alerts</h2>
-        <span class="muted" id="insights-meta">Plain-English findings from ADB + DNS telemetry</span>
+    <div class="tabs" id="dashboard-tabs">
+      <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Dashboard sections">
+        <button type="button" role="tab" id="tab-alerts" aria-selected="true" tabindex="0" focusgroupstart>Alerts &amp; Standby</button>
+        <button type="button" role="tab" id="tab-trends" aria-selected="false" tabindex="-1">Trends &amp; Graphs</button>
+        <button type="button" role="tab" id="tab-network" aria-selected="false" tabindex="-1">Sockets &amp; DNS</button>
+        <button type="button" role="tab" id="tab-audit" aria-selected="false" tabindex="-1">Privacy Audit</button>
       </div>
-      <div id="insights-list" class="insights-grid">
-        <p class="muted">Loading insights…</p>
-      </div>
-    </section>
 
-    <section class="panel" aria-labelledby="trend-heading">
-      <div class="panel-header">
-        <h2 id="trend-heading">Network Volume &amp; Standby Trend</h2>
-        <div class="trend-controls">
-          <span class="legend-item"><span class="legend-swatch swatch-line"></span>Volume</span>
-          <span class="legend-item"><span class="legend-swatch swatch-standby"></span>TV Asleep</span>
-          <label class="filter-label">
-            Series:
-            <select id="trend-metric" aria-label="Network trend metric">
-              <option value="tx_bytes" selected>TX Bytes (Uploads)</option>
-              <option value="rx_bytes">RX Bytes (Downloads)</option>
-              <option value="tx_packets">TX Packets</option>
-              <option value="rx_packets">RX Packets</option>
-            </select>
-          </label>
+      <div class="tab-panels">
+        <!-- Tab 1: Alerts & Standby -->
+        <div role="tabpanel" aria-labelledby="tab-alerts" tabindex="0">
+          <div class="tab-stack">
+            <section class="panel" aria-labelledby="insights-heading">
+              <div class="panel-header">
+                <h2 id="insights-heading">Actionable Insights &amp; Alerts</h2>
+                <span class="muted" id="insights-meta">Plain-English findings from ADB + DNS telemetry</span>
+              </div>
+              <div id="insights-list" class="insights-grid">
+                <p class="muted">Loading insights…</p>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header">
+                <h2 id="standby-heading">Standby Leak Watchlist (TX while TV Asleep)</h2>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="standby-heading" class="table-wrapper">
+                <table class="data-table table-standby">
+                  <caption class="sr-only">Packages transmitting bytes while TV is in standby</caption>
+                  <thead>
+                    <tr>
+                      <th>Package / UID</th>
+                      <th>Category</th>
+                      <th>Standby TX</th>
+                      <th>Standby RX</th>
+                      <th>Events</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-leaks">
+                    <tr><td colspan="5" class="muted">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Tab 2: Trends & Graphs -->
+        <div role="tabpanel" aria-labelledby="tab-trends" hidden="until-found">
+          <div class="tab-stack">
+            <section class="panel" aria-labelledby="trend-heading">
+              <div class="panel-header">
+                <h2 id="trend-heading">Network Volume &amp; Standby Trend</h2>
+                <div class="trend-controls">
+                  <span class="legend-item"><span class="legend-swatch swatch-line"></span>Volume</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-standby"></span>TV Asleep</span>
+                  <label class="filter-label">
+                    Series:
+                    <select id="trend-metric" aria-label="Network trend metric">
+                      <option value="tx_bytes" selected>TX Bytes (Uploads)</option>
+                      <option value="rx_bytes">RX Bytes (Downloads)</option>
+                      <option value="tx_packets">TX Packets</option>
+                      <option value="rx_packets">RX Packets</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div id="trend-chart" class="trend-chart" role="img" aria-label="Network traffic trend chart">
+                <p class="muted">Loading trend…</p>
+              </div>
+              <p class="hint mono" id="trend-meta"></p>
+            </section>
+
+            <section class="panel" aria-labelledby="cat-chart-heading">
+              <div class="panel-header">
+                <h2 id="cat-chart-heading">Upload Volume by Category</h2>
+                <span class="muted">Compare vendor / MediaTek / Google / streaming shares</span>
+              </div>
+              <div id="category-bars" class="category-bars">
+                <p class="muted">Loading category breakdown…</p>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header">
+                <h2 id="talkers-heading">Top Talkers &amp; Sparklines</h2>
+                <label class="filter-label">
+                  Category:
+                  <select id="cat-filter">
+                    <option value="">All</option>
+                    <option value="hisense_vidaa">Hisense / VIDAA</option>
+                    <option value="mediatek">MediaTek</option>
+                    <option value="google_tv">Google TV</option>
+                    <option value="streaming_app">Streaming Apps</option>
+                    <option value="android_system">Android System</option>
+                    <option value="kernel_root">Kernel / Root</option>
+                  </select>
+                </label>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="talkers-heading" class="table-wrapper">
+                <table class="data-table table-talkers">
+                  <caption class="sr-only">Top transmitting and receiving TV packages</caption>
+                  <thead>
+                    <tr>
+                      <th>Package / UID</th>
+                      <th>Category</th>
+                      <th>TX Trend</th>
+                      <th>TX Bytes</th>
+                      <th>RX Bytes</th>
+                      <th>Standby TX</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-talkers">
+                    <tr><td colspan="6" class="muted">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Tab 3: Live Sockets & DNS -->
+        <div role="tabpanel" aria-labelledby="tab-network" hidden="until-found">
+          <div class="tab-stack">
+            <section class="panel">
+              <div class="panel-header">
+                <h2 id="sockets-heading">External Outbound Sockets</h2>
+                <label class="filter-label">
+                  <input type="checkbox" id="chk-show-lan" />
+                  Show local LAN, loopback &amp; ADB noise
+                </label>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="sockets-heading" class="table-wrapper">
+                <table class="data-table table-sockets">
+                  <caption class="sr-only">Live outbound sockets attributed by UID and cloud/domain owner</caption>
+                  <thead>
+                    <tr>
+                      <th>Package / UID</th>
+                      <th>Scope</th>
+                      <th>Owner / Domain</th>
+                      <th>Proto / State</th>
+                      <th>Remote Endpoint</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-sockets">
+                    <tr><td colspan="5" class="muted">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header">
+                <h2 id="dns-heading">DNS Domain Activity</h2>
+                <label class="filter-label">
+                  Domain Type:
+                  <select id="dns-cat-filter">
+                    <option value="">All</option>
+                    <option value="acr_tracker">ACR / Ad Trackers</option>
+                    <option value="hisense_vidaa">Hisense / VIDAA</option>
+                    <option value="google">Google</option>
+                    <option value="streaming">Streaming</option>
+                    <option value="cdn_cloud">CDN / Cloud</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="dns-heading" class="table-wrapper">
+                <table class="data-table table-dns">
+                  <caption class="sr-only">Queried domains observed via passive DNS logger</caption>
+                  <thead>
+                    <tr>
+                      <th>Domain</th>
+                      <th>Category</th>
+                      <th>Queries</th>
+                      <th>Resolved IPs</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-dns">
+                    <tr><td colspan="5" class="muted">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Tab 4: Privacy Audit -->
+        <div role="tabpanel" aria-labelledby="tab-audit" hidden="until-found">
+          <div class="tab-stack">
+            <section class="panel">
+              <div class="panel-header">
+                <h2 id="audit-heading">Passive Privacy Audit &amp; Hidden Flags</h2>
+                <span class="muted" id="audit-meta"></span>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="audit-heading" class="table-wrapper">
+                <table class="data-table table-audit">
+                  <caption class="sr-only">Privacy settings and audit findings</caption>
+                  <thead>
+                    <tr>
+                      <th>Flag</th>
+                      <th>Risk</th>
+                      <th>Value</th>
+                      <th>Note</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-audit">
+                    <tr><td colspan="4" class="muted">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
-      <div id="trend-chart" class="trend-chart" role="img" aria-label="Network traffic trend chart">
-        <p class="muted">Loading trend…</p>
-      </div>
-      <p class="hint mono" id="trend-meta"></p>
-    </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h2 id="standby-heading">Standby Leak Watchlist (TX while TV Asleep)</h2>
-      </div>
-      <div tabindex="0" role="region" aria-labelledby="standby-heading" class="table-wrapper">
-        <table class="data-table table-standby">
-          <caption class="sr-only">Packages transmitting bytes while TV is in standby</caption>
-          <thead>
-            <tr>
-              <th>Package / UID</th>
-              <th>Category</th>
-              <th>Standby TX</th>
-              <th>Standby RX</th>
-              <th>Events</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-leaks">
-            <tr><td colspan="5" class="muted">Loading…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h2 id="sockets-heading">External Outbound Sockets</h2>
-        <label class="filter-label">
-          <input type="checkbox" id="chk-show-lan" />
-          Show local LAN, loopback &amp; ADB noise
-        </label>
-      </div>
-      <div tabindex="0" role="region" aria-labelledby="sockets-heading" class="table-wrapper">
-        <table class="data-table table-sockets">
-          <caption class="sr-only">Live outbound sockets attributed by UID and cloud/domain owner</caption>
-          <thead>
-            <tr>
-              <th>Package / UID</th>
-              <th>Scope</th>
-              <th>Owner / Domain</th>
-              <th>Proto / State</th>
-              <th>Remote Endpoint</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-sockets">
-            <tr><td colspan="5" class="muted">Loading…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h2 id="dns-heading">DNS Domain Activity (24h)</h2>
-        <label class="filter-label">
-          Domain Type:
-          <select id="dns-cat-filter">
-            <option value="">All</option>
-            <option value="acr_tracker">ACR / Ad Trackers</option>
-            <option value="hisense_vidaa">Hisense / VIDAA</option>
-            <option value="google">Google</option>
-            <option value="streaming">Streaming</option>
-            <option value="cdn_cloud">CDN / Cloud</option>
-            <option value="other">Other</option>
-          </select>
-        </label>
-      </div>
-      <div tabindex="0" role="region" aria-labelledby="dns-heading" class="table-wrapper">
-        <table class="data-table table-dns">
-          <caption class="sr-only">Queried domains observed via passive DNS logger</caption>
-          <thead>
-            <tr>
-              <th>Domain</th>
-              <th>Category</th>
-              <th>Queries</th>
-              <th>Resolved IPs</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-dns">
-            <tr><td colspan="5" class="muted">Loading…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h2 id="talkers-heading">Top Talkers (24h Window)</h2>
-        <label class="filter-label">
-          Category:
-          <select id="cat-filter">
-            <option value="">All</option>
-            <option value="hisense_vidaa">Hisense / VIDAA</option>
-            <option value="mediatek">MediaTek</option>
-            <option value="google_tv">Google TV</option>
-            <option value="streaming_app">Streaming Apps</option>
-            <option value="android_system">Android System</option>
-            <option value="kernel_root">Kernel / Root</option>
-          </select>
-        </label>
-      </div>
-      <div tabindex="0" role="region" aria-labelledby="talkers-heading" class="table-wrapper">
-        <table class="data-table table-talkers">
-          <caption class="sr-only">Top transmitting and receiving TV packages</caption>
-          <thead>
-            <tr>
-              <th>Package / UID</th>
-              <th>Category</th>
-              <th>TX Trend</th>
-              <th>TX Bytes</th>
-              <th>RX Bytes</th>
-              <th>Standby TX</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-talkers">
-            <tr><td colspan="6" class="muted">Loading…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h2 id="audit-heading">Passive Privacy Audit &amp; Hidden Flags</h2>
-        <span class="muted" id="audit-meta"></span>
-      </div>
-      <div tabindex="0" role="region" aria-labelledby="audit-heading" class="table-wrapper">
-        <table class="data-table table-audit">
-          <caption class="sr-only">Privacy settings and audit findings</caption>
-          <thead>
-            <tr>
-              <th>Flag</th>
-              <th>Risk</th>
-              <th>Value</th>
-              <th>Note</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-audit">
-            <tr><td colspan="4" class="muted">Loading…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+    </div>
   </main>
 
   <script src="/static/app.js" defer></script>

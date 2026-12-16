@@ -79,3 +79,22 @@ def test_adb_disconnect_triggers_backoff_and_recovers_without_crash() -> None:
         assert len(seen) == 4
     finally:
         engine.close()
+
+
+def test_adaptive_standby_poll_interval() -> None:
+    from hisense_spy.models import PowerState
+
+    transport = ReplayTransport.from_fixture_dir(FIXTURES)
+    settings = Settings(poll_fast_sec=60.0, poll_standby_sec=180.0, enable_rdns=False)
+    engine = CollectorEngine(transport, settings)
+    try:
+        awake_snap = TelemetrySnapshot(
+            timestamp=1.0, tv_host="192.168.1.100", adb_connected=True, power=PowerState("Awake")
+        )
+        asleep_snap = TelemetrySnapshot(
+            timestamp=2.0, tv_host="192.168.1.100", adb_connected=True, power=PowerState("Asleep")
+        )
+        assert engine.next_poll_interval(awake_snap) == 60.0
+        assert engine.next_poll_interval(asleep_snap) == 180.0
+    finally:
+        engine.close()
