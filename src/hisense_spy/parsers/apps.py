@@ -8,6 +8,8 @@ from typing import Any
 
 # Matches lines like: "    217,948K: com.tubitv (pid 8774)" or "    101,996K: com.google.android.katniss:search (pid 1221)"
 _MEM_LINE_RE = re.compile(r"^\s*([\d,]+)K:\s+([A-Za-z0-9._:$-]+)\s+\(pid\b")
+# Matches `ps -A -o RSS,NAME` lines like: " 97612 com.google.android.katniss:search"
+_PS_RSS_RE = re.compile(r"^\s*(\d+)\s+([A-Za-z0-9._:$-]+)\s*$")
 
 # Matches lines like:
 #   package=com.tubitv totalTimeUsed="01:23" lastTimeUsed="2026-12-16 09:36:14" ... appLaunchCount=4
@@ -58,6 +60,26 @@ def parse_meminfo_by_package(raw: str) -> dict[str, int]:
         target[pkg] = target.get(pkg, 0) + kb
 
     return pss_map if pss_map else rss_map
+
+
+def parse_ps_rss_by_package(raw: str) -> dict[str, int]:
+    """Parse `ps -A -o RSS,NAME` into {package_name: rss_kb} (~185ms vs ~10s for dumpsys meminfo).
+
+    Aggregates multi-process Android apps (`pkg` + `pkg:service`) under the base package.
+    """
+    result: dict[str, int] = {}
+    for line in raw.splitlines():
+        m = _PS_RSS_RE.match(line)
+        if not m:
+            continue
+        kb = int(m.group(1))
+        if kb <= 0:
+            continue
+        pkg = _base_package(m.group(2))
+        if not pkg or "." not in pkg:
+            continue
+        result[pkg] = result.get(pkg, 0) + kb
+    return result
 
 
 def _parse_usage_ts(raw_ts: str) -> float:

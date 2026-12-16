@@ -77,13 +77,14 @@ Always prefer these verified commands when collecting data or writing parsers:
 | **AppOps Usage Grants** | `cmd appops query-op --user 0 GET_USAGE_STATS allow` | Lists packages granted `GET_USAGE_STATS` read-only. |
 | **Privacy / TV Flags** | `settings list global` / `settings list secure` / `settings list system` | Key flags: `acr_service_enable`, `acr_support`, `location_mode`, `private_dns_mode`, `private_dns_specifier`, `captive_portal_mode`, `upload_apk_enable`. |
 | **TV Hardware Vitals** | `cat /proc/stat`, `cat /proc/meminfo`, `cat /proc/loadavg`, `cat /proc/net/dev`, `df -k /data` | 4-core ARM (`~1.75 GB` RAM, `~5.5 GB` `/data`). Note: `/proc/net/dev` byte counters are **32-bit** (wrap at `2^32`); handle rollover in delta math. |
-| **App RAM & Last Used** | `dumpsys meminfo`, `dumpsys usagestats`, `pm list packages -3` | Per-package PSS/RSS KB (`Total PSS by process:` / `Total RSS by process:`), `lastTimeUsed` + `appLaunchCount` (`1969-12-31` = never used), and user-installed removable `-3` apps. |
+| **App RAM & Last Used** | `ps -A -o RSS,NAME`, `dumpsys usagestats`, `pm list packages -3` | `ps -A -o RSS,NAME` (~185 ms) gives untruncated package names + RSS KB; `dumpsys usagestats` (~333 ms) gives `lastTimeUsed` + `appLaunchCount` (`1969-12-31` = never used); `-3` lists removable user apps. |
 
 ### Restricted / Pitfall Commands (Do NOT Rely On)
 - `netstat -tupn` — fails with `/proc/*: Permission denied` under SELinux.
 - `ss -tupn` — fails netlink (`Permission denied`) and omits PIDs/processes. Use `/proc/net/{tcp,tcp6,udp,udp6}` instead.
 - `dumpsys netstats --checkin` (without `detail`) — omits the `uid` and `tag` sections.
 - `cat /sys/class/thermal/thermal_zone*/temp` — fails with `Permission denied` under Android 12 SELinux.
+- `dumpsys meminfo` (including `-c`/`-S`/`--short`) — takes **~10.1 seconds** on MTK9603 (exceeds 10s ADB timeout and triggers disconnect). Use `ps -A -o RSS,NAME` (~185 ms) instead.
 
 ---
 

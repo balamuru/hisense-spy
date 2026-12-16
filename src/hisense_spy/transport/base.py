@@ -28,6 +28,7 @@ _ALLOWED_COMMAND_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^cat\s+(?:/proc/net/(?:tcp|tcp6|udp|udp6|dev)(?:\s+/proc/net/(?:tcp|tcp6|udp|udp6|dev))*)$"),
     re.compile(r"^cat\s+/proc/(?:stat|meminfo|loadavg|uptime)$"),
     re.compile(r"^df\s+-k\s+/data$"),
+    re.compile(r"^ps\s+-A\s+-o\s+RSS,NAME$"),
     re.compile(r"^settings\s+(?:list\s+(?:global|secure|system)|get\s+(?:global|secure|system)\s+[A-Za-z0-9._-]+)$"),
     re.compile(
         r"^cmd\s+appops\s+(?:get\s+[A-Za-z0-9._-]+|query-op(?:\s+--user\s+\d+)?\s+[A-Z0-9_]+(?:\s+[a-z]+)?)$"

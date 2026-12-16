@@ -148,7 +148,23 @@ def test_action_resolver_and_allowlist_security() -> None:
 
 
 def test_meminfo_usagestats_parsers_and_userapp_uninstall_guard() -> None:
-    from hisense_spy.parsers.apps import parse_meminfo_by_package, parse_usagestats_by_package
+    from hisense_spy.parsers.apps import (
+        parse_meminfo_by_package,
+        parse_ps_rss_by_package,
+        parse_usagestats_by_package,
+    )
+
+    ps_raw = """\
+   RSS NAME
+  2508 init
+ 97612 com.google.android.katniss:search
+ 71200 com.google.android.katniss:interactor
+186244 com.google.android.gms
+"""
+    ps_mem = parse_ps_rss_by_package(ps_raw)
+    assert ps_mem["com.google.android.katniss"] == 168812
+    assert ps_mem["com.google.android.gms"] == 186244
+    assert "init" not in ps_mem
 
     mem_raw = """\
 Total RSS by process:

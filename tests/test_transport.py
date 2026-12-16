@@ -27,6 +27,7 @@ from hisense_spy.transport.replay import ReplayTransport
         "cat /proc/meminfo",
         "cat /proc/loadavg",
         "df -k /data",
+        "ps -A -o RSS,NAME",
         "settings list global",
         "settings get secure location_mode",
         "cmd appops query-op --user 0 GET_USAGE_STATS allow",
