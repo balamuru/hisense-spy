@@ -11,6 +11,68 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from hisense_spy.analysis.catalog import UidCatalog
 from hisense_spy.models import EndpointScope, SocketFlow
 
+# Well-known cloud / CDN / DNS prefixes & hostname suffixes for human-readable IP labeling
+_KNOWN_CIDR_OWNERS: tuple[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, str], ...] = (
+    (ipaddress.ip_network("8.8.8.0/24"), "Google Public DNS"),
+    (ipaddress.ip_network("8.8.4.0/24"), "Google Public DNS"),
+    (ipaddress.ip_network("1.1.1.0/24"), "Cloudflare DNS"),
+    (ipaddress.ip_network("9.9.9.0/24"), "Quad9 DNS"),
+    (ipaddress.ip_network("2001:4860:4860::/48"), "Google Public DNS"),
+    (ipaddress.ip_network("2001:4860::/32"), "Google"),
+    (ipaddress.ip_network("2607:f8b0::/32"), "Google"),
+    (ipaddress.ip_network("2600:1f18::/32"), "AWS (us-east)"),
+    (ipaddress.ip_network("2600:1f14::/32"), "AWS (us-west)"),
+    (ipaddress.ip_network("2600:1f16::/32"), "AWS (us-east-2)"),
+    (ipaddress.ip_network("2600:9000::/28"), "AWS CloudFront"),
+    (ipaddress.ip_network("2606:4700::/32"), "Cloudflare"),
+    (ipaddress.ip_network("2a04:4e42::/32"), "Fastly"),
+    (ipaddress.ip_network("2600:1400::/24"), "Akamai"),
+    (ipaddress.ip_network("2620:108:700f::/48"), "Netflix / AWS"),
+    (ipaddress.ip_network("2a00:86c0::/32"), "Netflix OCA"),
+)
+
+_RDNS_OWNER_HINTS: tuple[tuple[str, str], ...] = (
+    ("1e100.net", "Google"),
+    ("dns.google", "Google Public DNS"),
+    ("googleusercontent.com", "Google Cloud"),
+    ("amazonaws.com", "AWS"),
+    ("cloudfront.net", "AWS CloudFront"),
+    ("akamaitechnologies.com", "Akamai"),
+    ("fastly.net", "Fastly"),
+    ("cloudflare", "Cloudflare"),
+    ("netflix.com", "Netflix"),
+    ("nflxvideo.net", "Netflix"),
+    ("vidaa", "Hisense / VIDAA"),
+    ("hisense", "Hisense"),
+    ("samba.tv", "Samba TV (ACR)"),
+    ("alphonso.tv", "Alphonso (ACR)"),
+)
+
+
+def classify_ip_owner(ip_str: str, rdns: str = "", matched_domain: str = "") -> str:
+    """Return a short human-readable owner/provider label for an IP address."""
+    combined = f"{matched_domain} {rdns}".lower()
+    for hint, owner in _RDNS_OWNER_HINTS:
+        if hint in combined:
+            return owner
+
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return ""
+
+    if addr.is_loopback:
+        return "TV Internal"
+    if addr.is_multicast:
+        return "LAN Multicast"
+    if addr.is_private or addr.is_link_local:
+        return "Local LAN"
+
+    for net, owner in _KNOWN_CIDR_OWNERS:
+        if addr.version == net.version and addr in net:
+            return owner
+    return "External WAN"
+
 
 def is_public_ip(ip_str: str) -> bool:
     try:
@@ -148,6 +210,9 @@ def enrich_sockets(
                 category=identity.category,
                 scope=scope,
                 rdns=hostname,
+                ip_owner=classify_ip_owner(s.remote_ip, hostname, s.matched_domain),
+                matched_domain=s.matched_domain,
+                domain_category=s.domain_category,
             )
         )
     return enriched

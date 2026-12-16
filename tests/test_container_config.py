@@ -17,6 +17,7 @@ def test_dockerfile_meets_pi_and_security_requirements() -> None:
     assert "ADB_KEYS_DIR=/data/adb-keys" in content
     assert "ANDROID_USER_HOME=/data/adb-keys" in content
     assert "HEALTHCHECK" in content
+    assert 'CMD ["run"]' in content
 
 
 def test_compose_validates_default_and_grafana_profiles() -> None:

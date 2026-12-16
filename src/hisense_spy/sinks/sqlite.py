@@ -9,7 +9,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from hisense_spy.models import PrivacyAuditReport, TelemetrySnapshot
+from hisense_spy.analysis.endpoints import classify_ip_owner
+from hisense_spy.analysis.insights import evaluate_insights
+from hisense_spy.models import DnsEvent, PrivacyAuditReport, TelemetrySnapshot
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -105,7 +107,7 @@ CREATE TABLE IF NOT EXISTS privacy_audits (
 );
 CREATE INDEX IF NOT EXISTS idx_audits_ts ON privacy_audits(ts);
 
--- Phase 5 hook: ready for local DNS forwarder / AdGuard Home domain correlation
+-- Phase 5: Passive DNS forwarder / AdGuard Home domain correlation
 CREATE TABLE IF NOT EXISTS dns_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -113,9 +115,11 @@ CREATE TABLE IF NOT EXISTS dns_events (
     domain TEXT NOT NULL,
     qtype TEXT NOT NULL,
     resolved_ip TEXT NOT NULL,
-    status TEXT NOT NULL
+    status TEXT NOT NULL,
+    domain_category TEXT NOT NULL DEFAULT 'other'
 );
 CREATE INDEX IF NOT EXISTS idx_dns_events_ip_ts ON dns_events(resolved_ip, ts);
+CREATE INDEX IF NOT EXISTS idx_dns_events_ts ON dns_events(ts);
 """
 
 
@@ -139,6 +143,15 @@ class SqliteSink:
         self._conn = _connect(self.path)
         with self._lock:
             self._conn.executescript(_SCHEMA_SQL)
+            # Safe schema migration for DBs created before domain_category column existed
+            cols = {
+                r["name"]
+                for r in self._conn.execute("PRAGMA table_info(dns_events)").fetchall()
+            }
+            if "domain_category" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE dns_events ADD COLUMN domain_category TEXT NOT NULL DEFAULT 'other'"
+                )
             self._conn.commit()
         self._last_prune = 0.0
 
@@ -320,6 +333,32 @@ class SqliteSink:
             )
             self._conn.commit()
 
+    def record_dns_events(self, events: list[DnsEvent]) -> None:
+        """Persist passive DNS lookup/resolution records for IP-to-domain correlation."""
+        if not events:
+            return
+        with self._lock:
+            self._conn.executemany(
+                """
+                INSERT INTO dns_events (
+                    ts, client_ip, domain, qtype, resolved_ip, status, domain_category
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        e.timestamp,
+                        e.client_ip,
+                        e.domain,
+                        e.qtype,
+                        e.resolved_ip,
+                        e.status,
+                        e.domain_category,
+                    )
+                    for e in events
+                ],
+            )
+            self._conn.commit()
+
     def prune_old_data(self, *, now: float | None = None, retention_days: int | None = None) -> dict[str, int]:
         """Delete raw samples older than retention_days while preserving uid_catalog."""
         days = self.retention_days if retention_days is None else retention_days
@@ -485,16 +524,37 @@ class TelemetryRepository:
         finally:
             conn.close()
 
-    def get_active_sockets(self, *, include_listen: bool = False) -> list[dict[str, Any]]:
+    def get_active_sockets(
+        self,
+        *,
+        include_listen: bool = False,
+        wan_only: bool = False,
+    ) -> list[dict[str, Any]]:
         conn = self._open()
         try:
             latest = conn.execute("SELECT MAX(ts) AS m FROM socket_observations").fetchone()
             if not latest or latest["m"] is None:
                 return []
+            latest_ts = float(latest["m"])
             if include_listen:
                 rows = conn.execute(
                     "SELECT * FROM socket_observations WHERE ts = ? ORDER BY scope, uid, remote_port",
-                    (latest["m"],),
+                    (latest_ts,),
+                ).fetchall()
+            elif wan_only:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM socket_observations
+                    WHERE ts = ? AND scope IN ('dns_bypass', 'wan_https', 'wan_other')
+                    ORDER BY
+                        CASE scope
+                            WHEN 'dns_bypass' THEN 0
+                            WHEN 'wan_https' THEN 1
+                            ELSE 2
+                        END,
+                        uid, remote_port
+                    """,
+                    (latest_ts,),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -511,11 +571,114 @@ class TelemetryRepository:
                         END,
                         uid, remote_port
                     """,
-                    (latest["m"],),
+                    (latest_ts,),
                 ).fetchall()
+
+            # Build IP -> (most recent domain, domain_category) lookup from dns_events (last 24h)
+            dns_map: dict[str, tuple[str, str]] = {}
+            dns_rows = conn.execute(
+                """
+                SELECT resolved_ip, domain, domain_category
+                FROM dns_events
+                WHERE resolved_ip != '' AND ts >= ?
+                ORDER BY ts ASC
+                """,
+                (latest_ts - 86400.0,),
+            ).fetchall()
+            for dr in dns_rows:
+                dns_map[dr["resolved_ip"]] = (dr["domain"], dr["domain_category"])
+
+            enriched: list[dict[str, Any]] = []
+            for r in rows:
+                item = dict(r)
+                matched_domain, dom_cat = dns_map.get(item["remote_ip"], ("", ""))
+                item["matched_domain"] = matched_domain
+                item["domain_category"] = dom_cat
+                item["ip_owner"] = classify_ip_owner(
+                    item["remote_ip"], item.get("rdns", ""), matched_domain
+                )
+                enriched.append(item)
+            return enriched
+        finally:
+            conn.close()
+
+    def get_dns_summary(
+        self,
+        *,
+        hours: float = 24.0,
+        category: str | None = None,
+        now: float | None = None,
+    ) -> list[dict[str, Any]]:
+        ref = time.time() if now is None else now
+        since = ref - (hours * 3600.0)
+        conn = self._open()
+        try:
+            params: list[Any] = [since]
+            cat_sql = ""
+            if category:
+                cat_sql = "AND domain_category = ?"
+                params.append(category)
+            rows = conn.execute(
+                f"""
+                SELECT
+                    domain,
+                    domain_category,
+                    COUNT(*) AS query_count,
+                    COUNT(DISTINCT CASE WHEN resolved_ip != '' THEN resolved_ip END) AS unique_ips,
+                    MAX(ts) AS last_seen_ts,
+                    MAX(status) AS last_status
+                FROM dns_events
+                WHERE ts >= ? {cat_sql}
+                GROUP BY domain, domain_category
+                ORDER BY
+                    CASE domain_category
+                        WHEN 'acr_tracker' THEN 0
+                        WHEN 'hisense_vidaa' THEN 1
+                        ELSE 2
+                    END,
+                    query_count DESC
+                """,
+                params,
+            ).fetchall()
             return [dict(r) for r in rows]
         finally:
             conn.close()
+
+    def get_recent_dns_events(
+        self, *, hours: float = 24.0, limit: int = 100, now: float | None = None
+    ) -> list[dict[str, Any]]:
+        ref = time.time() if now is None else now
+        since = ref - (hours * 3600.0)
+        conn = self._open()
+        try:
+            rows = conn.execute(
+                """
+                SELECT ts, client_ip, domain, qtype, resolved_ip, status, domain_category
+                FROM dns_events
+                WHERE ts >= ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                (since, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_insights(
+        self, *, hours: float = 24.0, now: float | None = None
+    ) -> list[dict[str, Any]]:
+        insights = evaluate_insights(
+            status=self.get_latest_status(),
+            talkers=self.get_top_talkers(hours=hours, now=now),
+            standby_leaks=self.get_standby_leaks(hours=hours, now=now),
+            sockets=self.get_active_sockets(include_listen=False),
+            audit=self.get_latest_audit(),
+            dns_summary=self.get_dns_summary(hours=hours, now=now),
+            power_history=self.get_power_history(hours=hours, now=now),
+            hours=hours,
+        )
+        return [i.to_dict() for i in insights]
 
     def get_latest_audit(self) -> dict[str, Any] | None:
         conn = self._open()

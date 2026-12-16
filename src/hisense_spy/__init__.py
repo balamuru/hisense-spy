@@ -1,5 +1,7 @@
 """hisense-spy: Decoupled passive telemetry library for Hisense Smart Google TV."""
 
+from hisense_spy.analysis.endpoints import classify_ip_owner
+from hisense_spy.analysis.insights import AlertInsight, evaluate_insights
 from hisense_spy.collector import CollectorEngine
 from hisense_spy.config import Settings, load_settings
 from hisense_spy.discovery import (
@@ -10,8 +12,10 @@ from hisense_spy.discovery import (
     resolve_tv_host,
     select_tv,
 )
+from hisense_spy.dns_proxy import PassiveDnsForwarder, classify_domain
 from hisense_spy.models import (
     DeviceInfo,
+    DnsEvent,
     ForegroundState,
     MediaSession,
     NetstatsBucket,
@@ -42,6 +46,7 @@ from hisense_spy.transport.replay import ReplayTransport
 
 __all__ = [
     "AdbTransport",
+    "AlertInsight",
     "CallbackSink",
     "CastDialClient",
     "CollectorEngine",
@@ -49,11 +54,13 @@ __all__ = [
     "DeviceStateStore",
     "DiscoveredTv",
     "DiscoveryError",
+    "DnsEvent",
     "ForegroundState",
     "JsonlSink",
     "MediaSession",
     "NetstatsBucket",
     "PackageInfo",
+    "PassiveDnsForwarder",
     "PowerState",
     "PrivacyAuditReport",
     "PrivacyFlag",
@@ -71,7 +78,10 @@ __all__ = [
     "Transport",
     "TransportError",
     "UidIdentity",
+    "classify_domain",
+    "classify_ip_owner",
     "discover_tvs",
+    "evaluate_insights",
     "load_settings",
     "resolve_tv_host",
     "scrub_pii",

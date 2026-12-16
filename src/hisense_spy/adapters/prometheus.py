@@ -10,7 +10,8 @@ from threading import Thread
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest, start_http_server
 
-from hisense_spy.models import PrivacyAuditReport, TelemetrySnapshot
+from hisense_spy.analysis.insights import AlertInsight
+from hisense_spy.models import DnsEvent, PrivacyAuditReport, TelemetrySnapshot
 
 logger = logging.getLogger("hisense_spy.adapters.prometheus")
 
@@ -120,6 +121,18 @@ class PrometheusSink:
             "Count of scheduled background jobs from dumpsys jobscheduler",
             registry=self.registry,
         )
+        self.dns_queries_total = Counter(
+            "hisense_tv_dns_queries",
+            "Passive DNS queries observed from the TV grouped by bounded domain category and qtype",
+            ["domain_category", "qtype"],
+            registry=self.registry,
+        )
+        self.active_alerts = Gauge(
+            "hisense_tv_active_alerts",
+            "Active actionable privacy/standby alert insights (1=active)",
+            ["alert_id", "severity", "category"],
+            registry=self.registry,
+        )
 
         # Keep last known UID -> (primary_label, category) for netstats window gauges
         self._uid_labels: dict[int, tuple[str, str]] = {}
@@ -224,6 +237,24 @@ class PrometheusSink:
         self.vendor_packages_total.set(len(report.vendor_packages))
         self.running_vendor_services_total.set(len(report.running_vendor_services))
         self.scheduled_jobs_total.set(len(report.scheduled_jobs))
+
+    def record_dns_events(self, events: list[DnsEvent]) -> None:
+        """Increment bounded-cardinality DNS query counters (never raw domains as labels)."""
+        for e in events:
+            self.dns_queries_total.labels(
+                domain_category=e.domain_category or "other",
+                qtype=e.qtype or "UNKNOWN",
+            ).inc()
+
+    def update_insights(self, insights: list[AlertInsight]) -> None:
+        """Export active actionable insights for Grafana panels and Alertmanager rules."""
+        self.active_alerts.clear()
+        for ins in insights:
+            self.active_alerts.labels(
+                alert_id=ins.id,
+                severity=ins.severity,
+                category=ins.category,
+            ).set(1.0)
 
     def close(self) -> None:
         if self._server is not None:

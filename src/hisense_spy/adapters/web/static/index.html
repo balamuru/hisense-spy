@@ -17,6 +17,17 @@
       <span class="pill" id="pill-adb">ADB: …</span>
       <span class="pill" id="pill-power">Power: …</span>
       <span class="pill" id="pill-app">App: …</span>
+      <label class="filter-label">
+        Window:
+        <select id="window-select" aria-label="Digest lookback window">
+          <option value="1">1h</option>
+          <option value="8">8h (Overnight)</option>
+          <option value="24" selected>24h</option>
+          <option value="168">7d</option>
+        </select>
+      </label>
+      <a id="link-export-md" class="btn btn-link" href="/api/report?hours=24&amp;format=markdown" target="_blank" rel="noopener">Digest (.md)</a>
+      <a id="link-export-json" class="btn btn-link" href="/api/report?hours=24&amp;format=json" target="_blank" rel="noopener">JSON</a>
       <button type="button" id="btn-refresh" class="btn">Refresh</button>
     </div>
   </header>
@@ -24,23 +35,35 @@
   <main class="layout">
     <section class="cards" aria-label="Summary metrics">
       <article class="card">
-        <h2>24h Transmitted (TX)</h2>
-        <p class="metric" id="m-tx">—</p>
+        <h2>Actionable Alerts</h2>
+        <p class="metric" id="m-alerts">—</p>
+        <p class="hint" id="m-alerts-sub">High-priority findings</p>
       </article>
       <article class="card">
-        <h2>24h Received (RX)</h2>
-        <p class="metric" id="m-rx">—</p>
+        <h2>24h Transmitted / Received</h2>
+        <p class="metric" id="m-tx">—</p>
+        <p class="hint" id="m-rx">RX: —</p>
       </article>
-      <article class="card card-alert">
+      <article class="card">
         <h2>Standby TX Leaks</h2>
         <p class="metric" id="m-leaks">—</p>
         <p class="hint" id="m-leaks-sub">Packages transmitting while Asleep</p>
       </article>
       <article class="card">
-        <h2>Active Sockets / DNS Bypass</h2>
+        <h2>External WAN Sockets</h2>
         <p class="metric" id="m-sockets">—</p>
-        <p class="hint" id="m-flags-sub">High-risk privacy flags: —</p>
+        <p class="hint" id="m-dns-sub">DNS queries logged (24h): —</p>
       </article>
+    </section>
+
+    <section class="panel" aria-labelledby="insights-heading">
+      <div class="panel-header">
+        <h2 id="insights-heading">Actionable Insights &amp; Alerts</h2>
+        <span class="muted" id="insights-meta">Plain-English findings from ADB + DNS telemetry</span>
+      </div>
+      <div id="insights-list" class="insights-grid">
+        <p class="muted">Loading insights…</p>
+      </div>
     </section>
 
     <section class="panel">
@@ -60,6 +83,68 @@
             </tr>
           </thead>
           <tbody id="tbody-leaks">
+            <tr><td colspan="5" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 id="sockets-heading">External Outbound Sockets</h2>
+        <label class="filter-label">
+          <input type="checkbox" id="chk-show-lan" />
+          Show local LAN, loopback &amp; ADB noise
+        </label>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="sockets-heading" class="table-wrapper">
+        <table class="data-table table-sockets">
+          <caption class="sr-only">Live outbound sockets attributed by UID and cloud/domain owner</caption>
+          <thead>
+            <tr>
+              <th>Package / UID</th>
+              <th>Scope</th>
+              <th>Owner / Domain</th>
+              <th>Proto / State</th>
+              <th>Remote Endpoint</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-sockets">
+            <tr><td colspan="5" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 id="dns-heading">DNS Domain Activity (24h)</h2>
+        <label class="filter-label">
+          Domain Type:
+          <select id="dns-cat-filter">
+            <option value="">All</option>
+            <option value="acr_tracker">ACR / Ad Trackers</option>
+            <option value="hisense_vidaa">Hisense / VIDAA</option>
+            <option value="google">Google</option>
+            <option value="streaming">Streaming</option>
+            <option value="cdn_cloud">CDN / Cloud</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="dns-heading" class="table-wrapper">
+        <table class="data-table table-dns">
+          <caption class="sr-only">Queried domains observed via passive DNS logger</caption>
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th>Category</th>
+              <th>Queries</th>
+              <th>Resolved IPs</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-dns">
             <tr><td colspan="5" class="muted">Loading…</td></tr>
           </tbody>
         </table>
@@ -95,29 +180,6 @@
             </tr>
           </thead>
           <tbody id="tbody-talkers">
-            <tr><td colspan="5" class="muted">Loading…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h2 id="sockets-heading">Live Outbound Sockets</h2>
-      </div>
-      <div tabindex="0" role="region" aria-labelledby="sockets-heading" class="table-wrapper">
-        <table class="data-table table-sockets">
-          <caption class="sr-only">Live non-listening sockets attributed by UID</caption>
-          <thead>
-            <tr>
-              <th>Package / UID</th>
-              <th>Scope</th>
-              <th>Proto / State</th>
-              <th>Remote Endpoint</th>
-              <th>rDNS</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-sockets">
             <tr><td colspan="5" class="muted">Loading…</td></tr>
           </tbody>
         </table>

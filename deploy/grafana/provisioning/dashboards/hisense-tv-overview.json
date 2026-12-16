@@ -112,6 +112,33 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Active Actionable Alerts & Insights",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "targets": [
+        {
+          "expr": "hisense_tv_active_alerts",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "DNS Queries by Category (ACR / Hisense / Google / Streaming)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "targets": [
+        {
+          "expr": "sum by (domain_category) (rate(hisense_tv_dns_queries_total[5m]))",
+          "legendFormat": "{{domain_category}}",
+          "refId": "A"
+        }
+      ]
     }
   ]
 }

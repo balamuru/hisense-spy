@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from hisense_spy.analysis.report import build_digest, format_digest_markdown
 from hisense_spy.models import PrivacyAuditReport, TelemetrySnapshot
 from hisense_spy.sinks.sqlite import TelemetryRepository
 
@@ -150,8 +151,16 @@ def create_app(
         talkers = repo.get_top_talkers(hours=hours)
         leaks = repo.get_standby_leaks(hours=hours)
         sockets = repo.get_active_sockets(include_listen=False)
+        wan_sockets = [
+            s for s in sockets if s.get("scope") in ("dns_bypass", "wan_https", "wan_other")
+        ]
         timeseries = repo.get_traffic_timeseries(hours=hours)
         audit = repo.get_latest_audit()
+        dns_summary = repo.get_dns_summary(hours=hours)
+        insights = repo.get_insights(hours=hours)
+        power_hist = repo.get_power_history(hours=hours)
+        awake_n = sum(1 for p in power_hist if p.get("wakefulness") == "Awake")
+        standby_n = sum(1 for p in power_hist if p.get("wakefulness") != "Awake")
 
         by_cat: dict[str, dict[str, int]] = {}
         for row in talkers:
@@ -164,19 +173,44 @@ def create_app(
         return {
             "status": status,
             "hours": hours,
+            "samples": {"total": len(power_hist), "awake": awake_n, "standby": standby_n},
             "summary": {
                 "total_tx_bytes": sum(int(r["tx_bytes"] or 0) for r in talkers),
                 "total_rx_bytes": sum(int(r["rx_bytes"] or 0) for r in talkers),
                 "standby_leak_packages": len(leaks),
                 "standby_leak_tx_bytes": sum(int(r["standby_tx_bytes"] or 0) for r in leaks),
                 "active_sockets": len(sockets),
+                "wan_sockets": len(wan_sockets),
                 "dns_bypass_sockets": sum(1 for s in sockets if s["scope"] == "dns_bypass"),
                 "high_risk_flags": sum(
                     1 for f in (audit or {}).get("flags", []) if f.get("risk") == "high"
                 ),
+                "high_alerts": sum(1 for i in insights if i.get("severity") == "high"),
+                "total_alerts": len(insights),
+                "dns_domains": len(dns_summary),
+                "dns_queries": sum(int(d.get("query_count") or 0) for d in dns_summary),
             },
             "categories": by_cat,
             "timeseries": timeseries,
+        }
+
+    @app.get("/api/insights")
+    def api_insights(hours: float = Query(default=24.0, ge=1.0, le=720.0)) -> dict[str, Any]:
+        return {
+            "hours": hours,
+            "items": repo.get_insights(hours=hours),
+        }
+
+    @app.get("/api/dns")
+    def api_dns(
+        hours: float = Query(default=24.0, ge=1.0, le=720.0),
+        category: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        return {
+            "hours": hours,
+            "category": category,
+            "summary": repo.get_dns_summary(hours=hours, category=category),
+            "recent": repo.get_recent_dns_events(hours=hours, limit=50),
         }
 
     @app.get("/api/talkers")
@@ -198,10 +232,16 @@ def create_app(
         }
 
     @app.get("/api/sockets")
-    def api_sockets(include_listen: bool = Query(default=False)) -> dict[str, Any]:
+    def api_sockets(
+        include_listen: bool = Query(default=False),
+        wan_only: bool = Query(default=False),
+    ) -> dict[str, Any]:
         return {
             "include_listen": include_listen,
-            "items": repo.get_active_sockets(include_listen=include_listen),
+            "wan_only": wan_only,
+            "items": repo.get_active_sockets(
+                include_listen=include_listen, wan_only=wan_only
+            ),
         }
 
     @app.get("/api/audit")
@@ -211,6 +251,22 @@ def create_app(
     @app.get("/api/devices")
     def api_devices() -> dict[str, Any]:
         return {"items": repo.get_devices()}
+
+    @app.get("/api/report")
+    def api_report(
+        hours: float = Query(default=24.0, ge=1.0, le=720.0),
+        format: str = Query(default="json", pattern="^(json|markdown)$"),
+    ) -> Any:
+        digest = build_digest(repo, hours=hours)
+        if format == "markdown":
+            return PlainTextResponse(
+                format_digest_markdown(digest),
+                media_type="text/markdown; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'inline; filename="hisense-spy-digest-{int(hours)}h.md"'
+                },
+            )
+        return digest
 
     @app.get("/api/stream")
     async def api_stream(once: bool = Query(default=False)) -> StreamingResponse:

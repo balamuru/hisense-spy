@@ -133,6 +133,11 @@ class Settings:
     web_host: str = "0.0.0.0"
     web_port: int = 8080
 
+    enable_dns_proxy: bool = False
+    dns_host: str = "0.0.0.0"
+    dns_port: int = 5353
+    dns_upstream: str = "1.1.1.1:53"
+
     @property
     def adb_serial(self) -> str:
         return f"{self.tv_host}:{self.tv_adb_port}"
@@ -215,6 +220,12 @@ def load_settings(
         enable_web=_as_bool(get_raw("ENABLE_WEB", defaults.enable_web), defaults.enable_web),
         web_host=str(get_raw("WEB_HOST", defaults.web_host)),
         web_port=_as_int(get_raw("WEB_PORT", defaults.web_port), defaults.web_port),
+        enable_dns_proxy=_as_bool(
+            get_raw("ENABLE_DNS_PROXY", defaults.enable_dns_proxy), defaults.enable_dns_proxy
+        ),
+        dns_host=str(get_raw("DNS_HOST", defaults.dns_host)),
+        dns_port=_as_int(get_raw("DNS_PORT", defaults.dns_port), defaults.dns_port),
+        dns_upstream=str(get_raw("DNS_UPSTREAM", defaults.dns_upstream)),
     )
 
     if not overrides:

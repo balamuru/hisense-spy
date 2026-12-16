@@ -47,25 +47,65 @@ async function fetchJson(url) {
 }
 
 async function refreshAll() {
+  const hours = document.getElementById("window-select").value || "24";
   const cat = document.getElementById("cat-filter").value;
-  const talkersUrl = cat ? `/api/talkers?hours=24&category=${encodeURIComponent(cat)}` : "/api/talkers?hours=24";
+  const dnsCat = document.getElementById("dns-cat-filter").value;
+  const showLan = document.getElementById("chk-show-lan").checked;
 
-  const [overview, talkers, leaks, sockets, auditData] = await Promise.all([
-    fetchJson("/api/overview?hours=24"),
+  document.getElementById("link-export-md").href = `/api/report?hours=${encodeURIComponent(hours)}&format=markdown`;
+  document.getElementById("link-export-json").href = `/api/report?hours=${encodeURIComponent(hours)}&format=json`;
+
+  const talkersUrl = cat
+    ? `/api/talkers?hours=${encodeURIComponent(hours)}&category=${encodeURIComponent(cat)}`
+    : `/api/talkers?hours=${encodeURIComponent(hours)}`;
+  const dnsUrl = dnsCat
+    ? `/api/dns?hours=${encodeURIComponent(hours)}&category=${encodeURIComponent(dnsCat)}`
+    : `/api/dns?hours=${encodeURIComponent(hours)}`;
+  const socketsUrl = showLan ? "/api/sockets?wan_only=false" : "/api/sockets?wan_only=true";
+
+  const [overview, insightsData, talkers, leaks, sockets, dnsData, auditData] = await Promise.all([
+    fetchJson(`/api/overview?hours=${encodeURIComponent(hours)}`),
+    fetchJson(`/api/insights?hours=${encodeURIComponent(hours)}`),
     fetchJson(talkersUrl),
-    fetchJson("/api/standby-leaks?hours=24"),
-    fetchJson("/api/sockets"),
+    fetchJson(`/api/standby-leaks?hours=${encodeURIComponent(hours)}`),
+    fetchJson(socketsUrl),
+    fetchJson(dnsUrl),
     fetchJson("/api/audit"),
   ]);
 
   renderStatus(overview.status);
 
   const sum = overview.summary || {};
+  const samples = overview.samples || {};
+  document.getElementById("m-alerts").textContent = `${sum.high_alerts || 0} High / ${sum.total_alerts || 0} Total`;
+  document.getElementById("m-alerts-sub").textContent = `High-risk audit flags: ${sum.high_risk_flags || 0}`;
   document.getElementById("m-tx").textContent = fmtBytes(sum.total_tx_bytes);
-  document.getElementById("m-rx").textContent = fmtBytes(sum.total_rx_bytes);
+  document.getElementById("m-rx").textContent = `RX: ${fmtBytes(sum.total_rx_bytes)} (${hours}h)`;
   document.getElementById("m-leaks").textContent = `${fmtBytes(sum.standby_leak_tx_bytes)} (${sum.standby_leak_packages || 0} pkgs)`;
-  document.getElementById("m-sockets").textContent = `${sum.active_sockets || 0} / ${sum.dns_bypass_sockets || 0} bypass`;
-  document.getElementById("m-flags-sub").textContent = `High-risk privacy flags: ${sum.high_risk_flags || 0}`;
+  document.getElementById("m-leaks-sub").textContent = `Coverage: ${samples.awake || 0} Awake / ${samples.standby || 0} Standby polls`;
+  document.getElementById("m-sockets").textContent = `${sum.wan_sockets || 0} WAN / ${sum.dns_bypass_sockets || 0} bypass`;
+  document.getElementById("m-dns-sub").textContent = `DNS logged (${hours}h): ${sum.dns_queries || 0} queries (${sum.dns_domains || 0} domains)`;
+
+  // Actionable Insights & Alerts
+  const insightsEl = document.getElementById("insights-list");
+  const insights = insightsData.items || [];
+  if (!insights.length) {
+    insightsEl.innerHTML = '<p class="muted">No active privacy or standby alerts detected.</p>';
+  } else {
+    insightsEl.innerHTML = insights
+      .map(
+        (i) => `<article class="insight-card insight-${escapeHtml(i.severity)}">
+          <div class="insight-header">
+            <h3 class="insight-title">${escapeHtml(i.title)}</h3>
+            <span class="badge badge-${escapeHtml(i.severity)}">${escapeHtml(i.severity)}</span>
+          </div>
+          <p class="insight-summary">${escapeHtml(i.summary)}</p>
+          <p class="insight-evidence mono">${escapeHtml(i.evidence)}</p>
+          <p class="insight-rec"><strong>Action:</strong> ${escapeHtml(i.recommendation)}</p>
+        </article>`
+      )
+      .join("");
+  }
 
   // Standby leaks
   const tbLeaks = document.getElementById("tbody-leaks");
@@ -85,6 +125,51 @@ async function refreshAll() {
       .join("");
   }
 
+  // Live sockets (WAN-focused by default, with cloud owner + matched DNS domain)
+  const tbSockets = document.getElementById("tbody-sockets");
+  if (!sockets.items.length) {
+    tbSockets.innerHTML = '<tr><td colspan="5" class="muted">No external WAN sockets active right now.</td></tr>';
+  } else {
+    tbSockets.innerHTML = sockets.items
+      .slice(0, 60)
+      .map((s) => {
+        const ownerParts = [];
+        if (s.matched_domain) ownerParts.push(s.matched_domain);
+        if (s.ip_owner) ownerParts.push(s.ip_owner);
+        else if (s.rdns) ownerParts.push(s.rdns);
+        const ownerText = ownerParts.join(" · ") || "—";
+        return `<tr>
+          <th>${escapeHtml(s.primary_label || `uid_${s.uid}`)} <span class="muted mono">(${s.uid})</span></th>
+          <td><span class="badge badge-${escapeHtml(s.scope)}">${escapeHtml(s.scope)}</span></td>
+          <td class="mono">${escapeHtml(ownerText)}</td>
+          <td class="mono">${escapeHtml(s.proto)} ${escapeHtml(s.state)}</td>
+          <td class="mono muted">${escapeHtml(s.remote_ip)}:${s.remote_port}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  // DNS Domain Activity
+  const tbDns = document.getElementById("tbody-dns");
+  const dnsItems = dnsData.summary || [];
+  if (!dnsItems.length) {
+    tbDns.innerHTML =
+      '<tr><td colspan="5" class="muted">No DNS queries logged yet. Run <code>hisense-spy run --dns-port 53</code> (or set <code>ENABLE_DNS_PROXY=true</code> on Raspberry Pi) and point TV DNS to this host to correlate IPs with exact domains.</td></tr>';
+  } else {
+    tbDns.innerHTML = dnsItems
+      .slice(0, 50)
+      .map(
+        (d) => `<tr>
+          <th class="mono">${escapeHtml(d.domain)}</th>
+          <td><span class="badge badge-${escapeHtml(d.domain_category)}">${escapeHtml(d.domain_category)}</span></td>
+          <td class="mono">${d.query_count}</td>
+          <td class="mono">${d.unique_ips}</td>
+          <td class="mono">${escapeHtml(d.last_status)}</td>
+        </tr>`
+      )
+      .join("");
+  }
+
   // Top talkers
   const tbTalkers = document.getElementById("tbody-talkers");
   if (!talkers.items.length) {
@@ -99,25 +184,6 @@ async function refreshAll() {
           <td class="mono">${fmtBytes(r.tx_bytes)}</td>
           <td class="mono">${fmtBytes(r.rx_bytes)}</td>
           <td class="mono">${fmtBytes(r.standby_tx_bytes)}</td>
-        </tr>`
-      )
-      .join("");
-  }
-
-  // Live sockets
-  const tbSockets = document.getElementById("tbody-sockets");
-  if (!sockets.items.length) {
-    tbSockets.innerHTML = '<tr><td colspan="5" class="muted">No active non-listening sockets recorded.</td></tr>';
-  } else {
-    tbSockets.innerHTML = sockets.items
-      .slice(0, 60)
-      .map(
-        (s) => `<tr>
-          <th>${escapeHtml(s.primary_label || `uid_${s.uid}`)} <span class="muted mono">(${s.uid})</span></th>
-          <td><span class="badge badge-${escapeHtml(s.scope)}">${escapeHtml(s.scope)}</span></td>
-          <td class="mono">${escapeHtml(s.proto)} ${escapeHtml(s.state)}</td>
-          <td class="mono">${escapeHtml(s.remote_ip)}:${s.remote_port}</td>
-          <td class="mono muted">${escapeHtml(s.rdns || "—")}</td>
         </tr>`
       )
       .join("");
@@ -157,7 +223,16 @@ function connectStream() {
 document.getElementById("btn-refresh").addEventListener("click", () => {
   refreshAll().catch(console.error);
 });
+document.getElementById("window-select").addEventListener("change", () => {
+  refreshAll().catch(console.error);
+});
 document.getElementById("cat-filter").addEventListener("change", () => {
+  refreshAll().catch(console.error);
+});
+document.getElementById("dns-cat-filter").addEventListener("change", () => {
+  refreshAll().catch(console.error);
+});
+document.getElementById("chk-show-lan").addEventListener("change", () => {
   refreshAll().catch(console.error);
 });
 

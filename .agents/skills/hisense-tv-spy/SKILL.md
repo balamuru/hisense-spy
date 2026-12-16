@@ -16,7 +16,7 @@ description: >-
 
 - **Hardware / Model:** Hisense `SmartTV 4K` (`product: lushan-NF`, `device: lushan`, `board: his9603`)
 - **OS / Kernel:** Android 12 (API 31), Build `STT2.230929.001.10901`, Linux `5.4.302`
-- **LAN Discovery / State:** `uv run hisense-spy discover --save` resolves the TV via SSDP (`239.255.255.250:1900`) + Cast `:8008` and persists state in `./data/device_state.json` (self-heals automatically on DHCP IP changes).
+- **LAN Discovery / State:** `uv run hisense-spy status --discover --save` resolves the TV via SSDP (`239.255.255.250:1900`) + Cast `:8008` and persists state in `./data/device_state.json` (self-heals automatically on DHCP IP changes).
 - **ADB Endpoint:** `$TV_HOST:$TV_ADB_PORT` (default port `5555`)
 - **Other Discovered Ports:**
   - `6466` / `6467` — Android TV Remote v2 (TLS control / pairing)
@@ -36,20 +36,17 @@ description: >-
 Preferred project CLI (loads `.env` automatically, enforces read-only allowlist, PII scrubbing, and auto-detects `.tools/platform-tools/adb` or system `adb`):
 
 ```bash
-uv run hisense-spy discover --save # SSDP + Cast :8008 LAN discovery -> ./data/device_state.json
-uv run hisense-spy probe
-uv run hisense-spy audit
-uv run hisense-spy snapshot
-uv run hisense-spy daemon          # reads .env; runs SQLite + Prometheus (:9108) + Web UI (:8080)
-uv run hisense-spy web             # standalone read-only Web UI against ./data/telemetry.db
+uv run hisense-spy run                  # unified service: auto-discovery, SQLite, insights, Web UI (:8080), Prometheus (:9108) (+ optional --dns-port / --readonly)
+uv run hisense-spy status               # actionable digest from SQLite (or live ADB probe if no DB / --live)
+uv run hisense-spy status --discover --save   # SSDP + Cast :8008 LAN discovery -> ./data/device_state.json
 ```
 
-Direct raw ADB (for ad-hoc read-only debugging — source `.env` first):
+Direct raw ADB (for ad-hoc read-only debugging — reads cached IP from `./data/device_state.json`):
 
 ```bash
-set -a && source .env && set +a
+TV_HOST=$(python3 -c 'import json; print(json.load(open("data/device_state.json"))["ip"])')
 ADB=./.tools/platform-tools/adb
-$ADB connect "$TV_HOST:$TV_ADB_PORT"
+$ADB connect "$TV_HOST:5555"
 $ADB devices -l
 ```
 

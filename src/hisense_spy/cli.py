@@ -1,4 +1,4 @@
-"""CLI entrypoint for hisense-spy (`probe`, `audit`, `snapshot`, `daemon`)."""
+"""Consolidated 2-command CLI for hisense-spy (`run` and `status`)."""
 
 from __future__ import annotations
 
@@ -7,10 +7,17 @@ import json
 import logging
 import signal
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from typing import Sequence
 
+from hisense_spy.analysis.insights import AlertInsight
+from hisense_spy.analysis.report import (
+    build_digest,
+    format_digest_markdown,
+    format_digest_text,
+)
 from hisense_spy.collector import CollectorEngine
 from hisense_spy.config import Settings, load_settings
 from hisense_spy.discovery import (
@@ -19,22 +26,14 @@ from hisense_spy.discovery import (
     resolve_tv_host,
     select_tv,
 )
-from hisense_spy.sinks.base import TelemetrySink
+from hisense_spy.dns_proxy import PassiveDnsForwarder
+from hisense_spy.sinks.base import CallbackSink, TelemetrySink
 from hisense_spy.sinks.jsonl import JsonlSink
-from hisense_spy.sinks.sqlite import SqliteSink
+from hisense_spy.sinks.sqlite import SqliteSink, TelemetryRepository
 from hisense_spy.transport.adb import AdbTransport
 from hisense_spy.transport.base import Transport
 from hisense_spy.transport.cast import CastDialClient
 from hisense_spy.transport.replay import ReplayTransport
-
-
-def _fmt_bytes(num: int) -> str:
-    val = float(num)
-    for unit in ("B", "KB", "MB", "GB"):
-        if val < 1024.0 or unit == "GB":
-            return f"{val:.2f} {unit}" if unit != "B" else f"{int(val)} B"
-        val /= 1024.0
-    return f"{num} B"
 
 
 def _build_transport(
@@ -58,7 +57,118 @@ def _build_transport(
     )
 
 
-def _cmd_discover(args: argparse.Namespace, settings: Settings) -> int:
+def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
+    """Run the unified service: collector + SQLite + insights + Web UI + Prometheus (+ optional DNS)."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+    if args.readonly:
+        import uvicorn
+        from hisense_spy.adapters.web.app import create_app
+
+        app = create_app(sqlite_path=settings.sqlite_path)
+        uvicorn.run(app, host=settings.web_host, port=settings.web_port, log_level="info")
+        return 0
+
+    transport, resolved_ip = _build_transport(settings, args.replay_dir)
+    cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
+
+    sinks: list[TelemetrySink] = []
+    sqlite_sink: SqliteSink | None = None
+    if settings.enable_sqlite:
+        sqlite_sink = SqliteSink(settings.sqlite_path, retention_days=settings.retention_days)
+        sinks.append(sqlite_sink)
+    if settings.enable_jsonl:
+        sinks.append(JsonlSink(settings.jsonl_path))
+
+    prom_sink = None
+    if settings.enable_prometheus and not args.no_prometheus:
+        try:
+            from hisense_spy.adapters.prometheus import PrometheusSink
+
+            prom_sink = PrometheusSink(
+                host=settings.prometheus_host,
+                port=settings.prometheus_port,
+                start_server=not args.max_ticks,
+            )
+            sinks.append(prom_sink)
+        except ImportError:
+            logging.getLogger("hisense_spy.cli").warning(
+                "prometheus-client not installed; skipping Prometheus adapter (install with --extra prometheus)."
+            )
+
+    if sqlite_sink is not None and prom_sink is not None:
+        repo_for_alerts = TelemetryRepository(settings.sqlite_path)
+
+        def _refresh_prom_insights(_snap: object) -> None:
+            raw_items = repo_for_alerts.get_insights(hours=24.0)
+            prom_sink.update_insights([AlertInsight(**item) for item in raw_items])
+
+        sinks.append(CallbackSink(on_snapshot_cb=_refresh_prom_insights))
+
+    dns_proxy: PassiveDnsForwarder | None = None
+    if settings.enable_dns_proxy and not args.max_ticks:
+
+        def _on_dns_events(events: list) -> None:
+            if sqlite_sink is not None:
+                sqlite_sink.record_dns_events(events)
+            if prom_sink is not None:
+                prom_sink.record_dns_events(events)
+
+        dns_proxy = PassiveDnsForwarder(
+            host=settings.dns_host,
+            port=settings.dns_port,
+            upstream=settings.dns_upstream,
+            on_events=_on_dns_events,
+        )
+        dns_proxy.start()
+
+    engine = CollectorEngine(transport, settings, sinks=sinks, cast_client=cast)
+
+    web_server = None
+    if settings.enable_web and not args.no_web and not args.max_ticks:
+        try:
+            import uvicorn
+            from hisense_spy.adapters.web.app import create_app
+
+            app = create_app(sqlite_path=settings.sqlite_path, collector=engine)
+            config = uvicorn.Config(
+                app,
+                host=settings.web_host,
+                port=settings.web_port,
+                log_level="warning",
+            )
+            web_server = uvicorn.Server(config)
+            web_thread = threading.Thread(target=web_server.run, daemon=True, name="hisense-web")
+            web_thread.start()
+        except ImportError:
+            logging.getLogger("hisense_spy.cli").warning(
+                "fastapi/uvicorn not installed; skipping Web UI adapter (install with --extra web)."
+            )
+
+    def _handle_signal(_signum: int, _frame: object) -> None:
+        engine.stop()
+        if web_server is not None:
+            web_server.should_exit = True
+
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGINT, _handle_signal)
+        signal.signal(signal.SIGTERM, _handle_signal)
+
+    try:
+        engine.run_forever(max_ticks=args.max_ticks)
+    finally:
+        if dns_proxy is not None:
+            dns_proxy.stop()
+        if web_server is not None:
+            web_server.should_exit = True
+        engine.close()
+    return 0
+
+
+def _cmd_status_discover(args: argparse.Namespace, settings: Settings) -> int:
     candidates = discover_tvs(
         timeout_sec=args.timeout,
         cast_port=settings.tv_cast_port,
@@ -105,241 +215,108 @@ def _cmd_discover(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _cmd_probe(args: argparse.Namespace, settings: Settings) -> int:
-    transport, resolved_ip = _build_transport(settings, args.replay_dir)
-    cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
-    engine = CollectorEngine(transport, settings, cast_client=cast)
-    try:
-        info = engine.probe_device()
-        cast_ok = cast.is_reachable() if cast else None
-        payload = {
-            "adb_serial": transport.serial,
-            "adb_connected": True,
-            "cast_reachable": cast_ok,
-            "device": {
-                "manufacturer": info.manufacturer,
-                "model": info.model,
-                "device": info.device,
-                "board": info.board,
-                "android_release": info.android_release,
-                "sdk_int": info.sdk_int,
-                "build_id": info.build_id,
-            },
-        }
-        if args.json:
-            print(json.dumps(payload, indent=2))
-        else:
-            print(f"TV Connected: {info.manufacturer} {info.model} ({info.device}/{info.board})")
-            print(f"OS / Build:   Android {info.android_release} (API {info.sdk_int}) | {info.build_id}")
-            print(f"ADB Serial:   {transport.serial} | Cast :8008 reachable: {cast_ok}")
-        return 0
-    finally:
-        engine.close()
+def _cmd_status(args: argparse.Namespace, settings: Settings) -> int:
+    """Unified one-shot check: reads SQLite digest if available, or probes TV live."""
+    if args.discover:
+        return _cmd_status_discover(args, settings)
 
-
-def _cmd_audit(args: argparse.Namespace, settings: Settings) -> int:
-    transport, _ = _build_transport(settings, args.replay_dir)
-    engine = CollectorEngine(transport, settings)
-    try:
-        report = engine.collect_audit()
-        if args.json:
-            print(json.dumps(report.to_dict(), indent=2))
-            return 0
-        print(
-            f"=== Passive Privacy Audit: {report.device.manufacturer} {report.device.model} "
-            f"({report.tv_host}) ==="
-        )
-        print(f"Total packages: {report.total_packages} | Vendor (Hisense/VIDAA/MTK): {len(report.vendor_packages)}")
-        print(f"DNS resolvers:  {', '.join(report.dns_addresses) or 'none'}")
-        print(f"GET_USAGE_STATS allowed: {', '.join(report.usage_stats_packages) or 'none'}")
-        print("\nPrivacy & Network Flags:")
-        for f in report.flags:
-            print(f"  [{f.risk.upper():6}] {f.namespace}.{f.key} = {f.value}  -- {f.note}")
-        if report.dns_bypass_sockets:
-            print("\nHardcoded DNS Bypass Sockets:")
-            for s in report.dns_bypass_sockets:
-                print(f"  uid={s.uid} ({s.primary_label}) -> {s.remote_ip}:{s.remote_port} ({s.proto})")
-        print(f"\nRunning Vendor/Google Services: {len(report.running_vendor_services)} | Scheduled Jobs: {len(report.scheduled_jobs)}")
-        return 0
-    finally:
-        engine.close()
-
-
-def _cmd_snapshot(args: argparse.Namespace, settings: Settings) -> int:
-    transport, resolved_ip = _build_transport(settings, args.replay_dir)
-    cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
-    engine = CollectorEngine(transport, settings, cast_client=cast)
-    try:
-        snap = engine.collect_once(include_slow=True)
-        if args.json:
-            print(json.dumps(snap.to_dict(), indent=2))
-            return 0
-        print(
-            f"=== Snapshot ({snap.tv_host}) | ADB={snap.adb_connected} | "
-            f"Power={snap.power.wakefulness} | Active={snap.foreground.active_package or 'none'} | "
-            f"{snap.poll_duration_ms:.0f} ms ==="
-        )
-        # Aggregate 24h netstats UID totals from snapshot buckets
-        totals: dict[int, list[int]] = {}
-        for b in snap.netstats_buckets:
-            if b.section == "uid":
-                acc = totals.setdefault(b.uid, [0, 0])
-                acc[0] += b.rx_bytes
-                acc[1] += b.tx_bytes
-        print("\nTop Talkers (netstats window, sorted by TX):")
-        for uid, (rx, tx) in sorted(totals.items(), key=lambda kv: kv[1][1], reverse=True)[:12]:
-            ident = engine.catalog.resolve(uid)
-            print(
-                f"  uid={uid:<6} [{ident.category:<14}] {ident.primary_label:<42} "
-                f"TX={_fmt_bytes(tx):>10}  RX={_fmt_bytes(rx):>10}"
-            )
-
-        active_socks = [s for s in snap.sockets if s.scope != "listen"]
-        print(f"\nActive Non-Listening Sockets ({len(active_socks)}):")
-        for s in active_socks[:20]:
-            rdns_str = f" ({s.rdns})" if s.rdns else ""
-            print(
-                f"  [{s.scope:<10}] {s.proto:<4} {s.state:<11} uid={s.uid:<6} "
-                f"{s.primary_label:<32} -> {s.remote_ip}:{s.remote_port}{rdns_str}"
-            )
-        return 0
-    finally:
-        engine.close()
-
-
-def _cmd_daemon(args: argparse.Namespace, settings: Settings) -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    db_path = Path(settings.sqlite_path)
+    use_existing_db = (
+        not args.live
+        and not args.replay_dir
+        and db_path.is_file()
+        and TelemetryRepository(db_path).get_latest_status() is not None
     )
-    transport, resolved_ip = _build_transport(settings, args.replay_dir)
-    cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
 
-    sinks: list[TelemetrySink] = []
-    if settings.enable_sqlite:
-        sinks.append(SqliteSink(settings.sqlite_path, retention_days=settings.retention_days))
-    if settings.enable_jsonl:
-        sinks.append(JsonlSink(settings.jsonl_path))
+    if use_existing_db:
+        digest = build_digest(TelemetryRepository(db_path), hours=float(args.hours))
+    else:
+        # Run a fresh read-only live probe + audit into an ephemeral SQLite DB
+        with tempfile.TemporaryDirectory() as td:
+            tmp_db = Path(td) / "live_status.db"
+            transport, resolved_ip = _build_transport(settings, args.replay_dir)
+            cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
+            sink = SqliteSink(tmp_db)
+            engine = CollectorEngine(transport, settings, sinks=[sink], cast_client=cast)
+            try:
+                engine.collect_once(include_slow=True)
+            finally:
+                engine.close()
+            digest = build_digest(TelemetryRepository(tmp_db), hours=float(args.hours))
 
-    # Optional Prometheus adapter (Phase 2)
-    prom_sink = None
-    if settings.enable_prometheus and not args.no_prometheus:
-        try:
-            from hisense_spy.adapters.prometheus import PrometheusSink
-
-            prom_sink = PrometheusSink(
-                host=settings.prometheus_host,
-                port=settings.prometheus_port,
-                start_server=not args.max_ticks,
-            )
-            sinks.append(prom_sink)
-        except ImportError:
-            logging.getLogger("hisense_spy.cli").warning(
-                "prometheus-client not installed; skipping Prometheus adapter (install with --extra prometheus)."
-            )
-
-    engine = CollectorEngine(transport, settings, sinks=sinks, cast_client=cast)
-
-    # Optional Web Dashboard adapter (Phase 3)
-    web_thread = None
-    web_server = None
-    if settings.enable_web and not args.no_web and not args.max_ticks:
-        try:
-            import uvicorn
-            from hisense_spy.adapters.web.app import create_app
-
-            app = create_app(sqlite_path=settings.sqlite_path, collector=engine)
-            config = uvicorn.Config(
-                app,
-                host=settings.web_host,
-                port=settings.web_port,
-                log_level="warning",
-            )
-            web_server = uvicorn.Server(config)
-            web_thread = threading.Thread(target=web_server.run, daemon=True, name="hisense-web")
-            web_thread.start()
-        except ImportError:
-            logging.getLogger("hisense_spy.cli").warning(
-                "fastapi/uvicorn not installed; skipping Web UI adapter (install with --extra web)."
-            )
-
-    def _handle_signal(_signum: int, _frame: object) -> None:
-        engine.stop()
-        if web_server is not None:
-            web_server.should_exit = True
-
-    if threading.current_thread() is threading.main_thread():
-        signal.signal(signal.SIGINT, _handle_signal)
-        signal.signal(signal.SIGTERM, _handle_signal)
-
-    try:
-        engine.run_forever(max_ticks=args.max_ticks)
-    finally:
-        if web_server is not None:
-            web_server.should_exit = True
-        engine.close()
+    if args.json:
+        print(json.dumps(digest, indent=2))
+    elif args.markdown:
+        print(format_digest_markdown(digest), end="")
+    else:
+        print(format_digest_text(digest))
     return 0
 
 
-def _cmd_web(args: argparse.Namespace, settings: Settings) -> int:
-    import uvicorn
-    from hisense_spy.adapters.web.app import create_app
-
-    app = create_app(sqlite_path=settings.sqlite_path)
-    uvicorn.run(app, host=settings.web_host, port=settings.web_port, log_level="info")
-    return 0
+def _add_run_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--sqlite", dest="sqlite_path", default=None, help="SQLite DB path")
+    p.add_argument("--jsonl", dest="jsonl_path", default=None, help="Enable JSONL sink at path")
+    p.add_argument("--poll-fast", type=float, default=None, help="Fast poll interval (seconds)")
+    p.add_argument("--poll-slow", type=float, default=None, help="Slow poll interval (seconds)")
+    p.add_argument("--prometheus-port", type=int, default=None, help="Prometheus HTTP port")
+    p.add_argument("--no-prometheus", action="store_true", help="Disable Prometheus exporter")
+    p.add_argument("--web-port", type=int, default=None, help="Web dashboard HTTP port")
+    p.add_argument("--no-web", action="store_true", help="Disable Web dashboard")
+    p.add_argument("--dns-port", type=int, default=None, help="Enable passive UDP DNS logger on port (e.g. 53 or 5353)")
+    p.add_argument("--dns-upstream", default=None, help="Upstream DNS server (default: 1.1.1.1:53)")
+    p.add_argument("--readonly", action="store_true", help="Serve Web UI read-only against SQLite without polling ADB")
+    p.add_argument("--max-ticks", type=int, default=None, help="Stop after N poll cycles")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hisense-spy",
-        description="Passive telemetry and privacy analyzer for Hisense Smart Google TV.",
+        description="Passive telemetry, standby-leak detection, and privacy monitor for Hisense Smart Google TV.",
     )
-    parser.add_argument("--env-file", default=".env", help="Path to .env file (default: .env)")
-    parser.add_argument("--tv-host", default=None, help="Override TV IP/hostname")
+    parser.add_argument("--env-file", default=".env", help="Optional .env override file (default: .env)")
+    parser.add_argument("--tv-host", default=None, help="Override TV IP or 'auto'")
     parser.add_argument("--tv-adb-port", type=int, default=None, help="Override TV ADB port")
     parser.add_argument("--adb-binary", default=None, help="Override adb executable path")
     parser.add_argument("--no-rdns", action="store_true", help="Disable reverse DNS lookups")
     parser.add_argument("--replay-dir", default=None, help="Use offline fixture directory instead of live ADB")
 
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
 
-    p_disc = sub.add_parser("discover", help="Discover Google TV / DIAL devices on the LAN via SSDP")
-    p_disc.add_argument("--timeout", type=float, default=2.5, help="SSDP discovery window in seconds")
-    p_disc.add_argument("--save", action="store_true", help="Save matched TV state to DEVICE_STATE_PATH")
-    p_disc.add_argument("--json", action="store_true", help="Output JSON")
+    p_run = sub.add_parser(
+        "run",
+        help="Start unified service: auto-discovery, collector, SQLite, insights, Web UI & Prometheus (default)",
+    )
+    _add_run_args(p_run)
 
-    p_probe = sub.add_parser("probe", help="Verify ADB connectivity and print TV device info")
-    p_probe.add_argument("--json", action="store_true", help="Output JSON")
-
-    p_audit = sub.add_parser("audit", help="Run a one-shot passive privacy & vendor package audit")
-    p_audit.add_argument("--json", action="store_true", help="Output JSON")
-
-    p_snap = sub.add_parser("snapshot", help="Capture and print a single live telemetry snapshot")
-    p_snap.add_argument("--json", action="store_true", help="Output JSON")
-
-    p_daemon = sub.add_parser("daemon", help="Run continuous passive collector with configured sinks")
-    p_daemon.add_argument("--sqlite", dest="sqlite_path", default=None, help="SQLite DB path")
-    p_daemon.add_argument("--jsonl", dest="jsonl_path", default=None, help="Enable JSONL sink at path")
-    p_daemon.add_argument("--poll-fast", type=float, default=None, help="Fast poll interval (seconds)")
-    p_daemon.add_argument("--poll-slow", type=float, default=None, help="Slow poll interval (seconds)")
-    p_daemon.add_argument("--prometheus-port", type=int, default=None, help="Prometheus HTTP port")
-    p_daemon.add_argument("--no-prometheus", action="store_true", help="Disable Prometheus exporter")
-    p_daemon.add_argument("--web-port", type=int, default=None, help="Web dashboard HTTP port")
-    p_daemon.add_argument("--no-web", action="store_true", help="Disable Web dashboard")
-    p_daemon.add_argument("--max-ticks", type=int, default=None, help="Stop after N poll cycles")
-
-    p_web = sub.add_parser("web", help="Run standalone read-only Web UI against an existing SQLite DB")
-    p_web.add_argument("--sqlite", dest="sqlite_path", default=None, help="SQLite DB path")
-    p_web.add_argument("--host", dest="web_host", default=None, help="Bind host")
-    p_web.add_argument("--port", dest="web_port", type=int, default=None, help="Bind port")
+    p_status = sub.add_parser(
+        "status",
+        help="Print actionable status & overnight privacy digest (reads SQLite if available, or probes live)",
+    )
+    p_status.add_argument("--sqlite", dest="sqlite_path", default=None, help="SQLite DB path")
+    p_status.add_argument("--hours", type=float, default=24.0, help="Lookback window in hours (default: 24)")
+    p_status.add_argument("--live", action="store_true", help="Force a fresh live ADB probe instead of reading SQLite")
+    p_status.add_argument("--discover", action="store_true", help="Discover TV/DIAL devices on the LAN via SSDP")
+    p_status.add_argument("--timeout", type=float, default=2.5, help="SSDP discovery timeout in seconds")
+    p_status.add_argument("--save", action="store_true", help="With --discover, save matched TV to DEVICE_STATE_PATH")
+    p_status.add_argument("--json", action="store_true", help="Output JSON")
+    p_status.add_argument("--markdown", action="store_true", help="Output Markdown report")
 
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    # Default bare `hisense-spy` (with no subcommand and no -h/--help) to `run`
+    if not raw_argv:
+        raw_argv = ["run"]
+
     parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(raw_argv)
+    cmd = args.command or "run"
+    if args.command is None:
+        # Re-parse with `run` injected so run-specific attributes exist
+        args = parser.parse_args([*raw_argv, "run"])
+        cmd = "run"
 
     overrides: dict[str, object] = {
         "tv_host": args.tv_host,
@@ -348,7 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     if args.no_rdns:
         overrides["enable_rdns"] = False
-    if args.command == "daemon":
+    if cmd == "run":
         if args.sqlite_path is not None:
             overrides["sqlite_path"] = args.sqlite_path
             overrides["enable_sqlite"] = True
@@ -365,28 +342,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.web_port is not None:
             overrides["web_port"] = args.web_port
             overrides["enable_web"] = True
-    elif args.command == "web":
+        if args.dns_port is not None:
+            overrides["dns_port"] = args.dns_port
+            overrides["enable_dns_proxy"] = True
+        if args.dns_upstream is not None:
+            overrides["dns_upstream"] = args.dns_upstream
+    elif cmd == "status":
         if args.sqlite_path is not None:
             overrides["sqlite_path"] = args.sqlite_path
-        if args.web_host is not None:
-            overrides["web_host"] = args.web_host
-        if args.web_port is not None:
-            overrides["web_port"] = args.web_port
 
     settings = load_settings(env_file=args.env_file, overrides=overrides)
 
-    if args.command == "discover":
-        return _cmd_discover(args, settings)
-    if args.command == "probe":
-        return _cmd_probe(args, settings)
-    if args.command == "audit":
-        return _cmd_audit(args, settings)
-    if args.command == "snapshot":
-        return _cmd_snapshot(args, settings)
-    if args.command == "daemon":
-        return _cmd_daemon(args, settings)
-    if args.command == "web":
-        return _cmd_web(args, settings)
+    if cmd == "run":
+        return _cmd_run(args, settings)
+    if cmd == "status":
+        return _cmd_status(args, settings)
     return 1
 
 

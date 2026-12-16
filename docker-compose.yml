@@ -19,9 +19,18 @@ services:
     # Note for Raspberry Pi / Linux hosts using TV_HOST=auto (SSDP multicast discovery):
     # Uncomment `network_mode: host` (and remove `ports:` below) so multicast packets
     # from the LAN reach the container. With a static DHCP IP in .env, bridge mode works as-is.
+    # Optional: To enable passive DNS domain logging on Raspberry Pi, uncomment below
+    # (point your TV's DNS to this host IP to correlate WAN sockets with exact domains):
+    # cap_add:
+    #   - NET_BIND_SERVICE
+    # environment:
+    #   ENABLE_DNS_PROXY: "true"
+    #   DNS_PORT: "53"
+    #   DNS_UPSTREAM: "1.1.1.1:53"
     ports:
       - "${WEB_PORT:-8080}:8080"
       - "${PROMETHEUS_PORT:-9108}:9108"
+      # - "53:53/udp"
     volumes:
       # Persists SQLite DB and ADB RSA keys (/data/adb-keys) across rebuilds
       - ./data:/data

@@ -12,6 +12,8 @@ Built around a **zero-dependency Python core library** with pluggable sinks and 
 
 ## Key Features
 
+- **Actionable Insights & Alerts Engine:** Turns raw sockets and counters into plain-English findings (vendor WAN alerts, standby TX uploads, high-chatter background services, ACR/location flags, DNS bypasses) available in the Web UI (with `1h`/`8h`/`24h`/`7d` digest window & Markdown/JSON export), CLI (`hisense-spy status`), and Prometheus (`hisense_tv_active_alerts`).
+- **Passive DNS Domain Logger (Zero-Dep UDP Pass-Through):** Optional built-in RFC 1035 DNS forwarder (`--dns-port 53` / `ENABLE_DNS_PROXY=true`) that logs TV queries into SQLite (`dns_events`), classifies domains (`hisense_vidaa`, `acr_tracker`, `google`, `streaming`, `cdn_cloud`), and automatically joins WAN socket IPs with exact queried domains.
 - **Self-Healing Auto-Discovery (`TV_HOST=auto`):** Probes the LAN via SSDP + Cast `:8008`, matches your TV by UUID/name/manufacturer, persists resolved state in `./data/device_state.json` (and SQLite `devices` table), and automatically re-discovers the TV if DHCP changes its IP.
 - **Strictly Passive Read-Only Guardrail:** `AdbTransport` enforces an explicit read-only shell command allowlist and blocks mutating commands or shell chaining (`pm disable-user`, `settings put`, `input`, `reboot`, etc.).
 - **Mandatory PII Scrubbing at Ingest:** Deterministic redaction of emails, Google limited-account IDs, bearer tokens, and Wi-Fi credentials from `dumpsys jobscheduler` and settings before data reaches SQLite, Prometheus, JSONL, or the Web UI.
@@ -39,7 +41,7 @@ Hisense Smart Google TV (LAN ADB :5555 + Cast :8008)
         │       └──► Basic Web Dashboard (FastAPI REST + SSE + responsive HTML/JS)
         ├──► PrometheusSink (:9108 /metrics, bounded cardinality) ──► Prometheus + Grafana
         ├──► JsonlSink (newline-delimited JSON event stream)
-        └──► CLI (`hisense-spy probe | audit | snapshot | daemon | web`)
+        └──► CLI (`hisense-spy run` | `hisense-spy status`)
 ```
 
 ---
@@ -66,7 +68,7 @@ hisense-spy/
 │       ├── prometheus.py           # Optional Prometheus /metrics exporter
 │       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
 ├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
-├── tests/                          # 66 offline pytest assertions + scrubbed TV fixtures
+├── tests/                          # 70 offline pytest assertions + scrubbed TV fixtures
 ├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules
 └── .agents/skills/hisense-tv-spy/  # Living project skill & empirical learnings log
 ```
@@ -86,37 +88,32 @@ hisense-spy/
 
 ## Quick Start (Local Development with `uv`)
 
-### 1. Configure `.env`
-```bash
-cp .env.example .env
-# Set TV_HOST to your TV's LAN IP and adjust polling/adapter flags as needed
-```
-Configuration precedence: **CLI flags → OS environment variables → `.env` → defaults**.
+No `.env` file is required — `hisense-spy` defaults to `TV_HOST=auto` (SSDP/Cast discovery + cached state in `./data/device_state.json`). Create `.env` from `.env.example` only if you want to override defaults (ports, intervals, Grafana password, or a static IP).
 
-### 2. Install & Run
+### 1. Install & Run
 ```bash
 # Install core + Prometheus + Web + Dev test extras
 uv sync --extra all --extra dev
 
-# Discover your TV on the LAN (and cache its IP/UUID into ./data/device_state.json)
-uv run hisense-spy discover --save
+# Start the unified service (auto-discovery + collector + SQLite + insights + Web UI + Prometheus)
+uv run hisense-spy run          # or simply: uv run hisense-spy
 
-# One-shot read-only probes (automatically uses cached/discovered IP when TV_HOST=auto)
-uv run hisense-spy probe
-uv run hisense-spy audit
-uv run hisense-spy snapshot
+# Optional: also enable passive UDP DNS domain logging (point TV DNS to this host)
+uv run hisense-spy run --dns-port 5353 --dns-upstream 1.1.1.1:53
 
-# Continuous collector + SQLite + Prometheus (:9108) + Web Dashboard (:8080)
-uv run hisense-spy daemon
+# Quick terminal status & actionable digest (reads SQLite if running, or probes live)
+uv run hisense-spy status
+uv run hisense-spy status --hours 8 --markdown   # overnight digest as Markdown
+uv run hisense-spy status --discover --save      # list LAN TVs and refresh cache
 
 # Standalone read-only Web UI against an existing SQLite DB (no ADB needed)
-uv run hisense-spy web --sqlite ./data/telemetry.db --port 8080
+uv run hisense-spy run --readonly --sqlite ./data/telemetry.db
 ```
 
-- **Basic Web Dashboard:** `http://127.0.0.1:8080/`
+- **Web Dashboard & Digest UI:** `http://127.0.0.1:8080/` *(includes `1h / 8h / 24h / 7d` window selector and one-click `.md` / `.json` export via `/api/report`)*
 - **Prometheus Metrics:** `http://127.0.0.1:9108/metrics`
 
-### 3. Use the Core Library Directly (Zero Web/Grafana Dependencies)
+### 2. Use the Core Library Directly (Zero Web/Grafana Dependencies)
 ```python
 from hisense_spy import AdbTransport, CollectorEngine, SqliteSink, load_settings
 
@@ -149,6 +146,7 @@ engine.close()
 | `ENABLE_SQLITE` / `SQLITE_PATH` | `true` / `./data/telemetry.db` | WAL-mode SQLite persistence (`RETENTION_DAYS=30`) |
 | `ENABLE_PROMETHEUS` / `PROMETHEUS_PORT` | `true` / `9108` | Prometheus `/metrics` exporter |
 | `ENABLE_WEB` / `WEB_PORT` | `true` / `8080` | Basic FastAPI + HTML/JS dashboard |
+| `ENABLE_DNS_PROXY` / `DNS_PORT` | `false` / `5353` | Optional passive UDP DNS forwarder (`DNS_UPSTREAM=1.1.1.1:53`; use port `53` on Pi/Docker) |
 | `ENABLE_JSONL` / `JSONL_PATH` | `false` / `./data/events.jsonl` | Optional newline-delimited JSON event stream |
 
 ---
@@ -198,7 +196,7 @@ docker compose --profile grafana up -d --build
 
 ## Testing
 
-All 66 automated tests (parsers, PII scrubbing, read-only guardrails, discovery/self-healing, delta/standby math, core dependency isolation, SQLite repo, Prometheus cardinality, FastAPI REST/SSE, and Docker Compose validation) run completely offline using scrubbed fixtures in `tests/fixtures/`:
+All 70 automated tests (parsers, PII scrubbing, read-only guardrails, discovery/self-healing, insights/alerts, passive DNS wire parsing & IP-to-domain joins, delta/standby math, core dependency isolation, SQLite repo, Prometheus cardinality, FastAPI REST/SSE, and Docker Compose validation) run completely offline using scrubbed fixtures in `tests/fixtures/`:
 
 ```bash
 uv run pytest -v
@@ -206,9 +204,9 @@ uv run pytest -v
 
 ---
 
-## Roadmap (Phase 5 — Future)
+## Roadmap (Future Extensions)
 
-- **Domain-Level DNS Correlation:** Plug a local DNS forwarder / AdGuard Home query log source into the existing `dns_events` SQLite table to join raw WAN IPs with exact domain names (`vidaahub.com`, `samba.tv`, etc.).
+- **AdGuard Home / Pi-hole External Log Ingestion:** Optional poller adapter to import query logs from an existing AdGuard Home or Pi-hole instance directly into the `dns_events` table.
 - **Additional Sinks / Integrations:** Optional MCP server adapter and Webhook/MQTT standby-leak alerting sink.
 
 ---

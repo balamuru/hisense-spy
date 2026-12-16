@@ -134,6 +134,7 @@ body {
 }
 
 .btn:hover { border-color: var(--accent); }
+.btn-link { text-decoration: none; font-size: 0.85rem; display: inline-flex; align-items: center; }
 
 .layout {
   max-width: 1320px;
@@ -266,10 +267,53 @@ table.data-table tbody th {
   text-transform: uppercase;
   background: var(--surface-alt);
 }
-.badge-high, .badge-dns_bypass { color: var(--danger); border: 1px solid var(--danger); }
+.badge-high, .badge-dns_bypass, .badge-acr_tracker { color: var(--danger); border: 1px solid var(--danger); }
 .badge-medium, .badge-hisense_vidaa, .badge-mediatek { color: var(--warn); border: 1px solid var(--warn); }
-.badge-low, .badge-lan, .badge-loopback { color: var(--ok); border: 1px solid var(--ok); }
-.badge-info, .badge-wan_https, .badge-wan_other { color: var(--accent); border: 1px solid var(--accent); }
+.badge-low, .badge-lan, .badge-loopback, .badge-streaming { color: var(--ok); border: 1px solid var(--ok); }
+.badge-info, .badge-wan_https, .badge-wan_other, .badge-google, .badge-cdn_cloud { color: var(--accent); border: 1px solid var(--accent); }
+
+.insights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0.85rem;
+}
+
+.insight-card {
+  border: 1px solid var(--border);
+  border-inline-start-width: 4px;
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  background: var(--surface-alt);
+}
+
+.insight-high { border-inline-start-color: var(--danger); }
+.insight-medium { border-inline-start-color: var(--warn); }
+.insight-low { border-inline-start-color: var(--ok); }
+.insight-info { border-inline-start-color: var(--accent); }
+
+.insight-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.insight-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.insight-summary,
+.insight-evidence,
+.insight-rec {
+  margin: 0.25rem 0;
+  font-size: 0.84rem;
+}
+
+.insight-evidence { color: var(--muted); }
+.insight-rec strong { color: var(--accent); }
 
 @container (width < 600px) {
   table.data-table,
@@ -308,7 +352,8 @@ table.data-table tbody th {
 
   table.table-standby { --l2: "Category"; --l3: "Standby TX"; --l4: "Standby RX"; --l5: "Events"; }
   table.table-talkers { --l2: "Category"; --l3: "TX Bytes"; --l4: "RX Bytes"; --l5: "Standby TX"; }
-  table.table-sockets { --l2: "Scope"; --l3: "Proto / State"; --l4: "Remote"; --l5: "rDNS"; }
+  table.table-sockets { --l2: "Scope"; --l3: "Owner / Domain"; --l4: "Proto / State"; --l5: "Remote"; }
+  table.table-dns     { --l2: "Category"; --l3: "Queries"; --l4: "Resolved IPs"; --l5: "Status"; }
   table.table-audit   { --l2: "Risk"; --l3: "Value"; --l4: "Note"; }
 
   table.data-table td:nth-child(2)::before { content: var(--l2) ": "; }

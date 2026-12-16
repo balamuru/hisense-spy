@@ -131,6 +131,20 @@ class SocketFlow:
     category: UidCategory = "unknown"
     scope: EndpointScope = "wan_other"
     rdns: str = ""
+    ip_owner: str = ""
+    matched_domain: str = ""
+    domain_category: str = ""
+
+
+@dataclass(frozen=True)
+class DnsEvent:
+    timestamp: float
+    client_ip: str
+    domain: str
+    qtype: str
+    resolved_ip: str = ""
+    status: str = "NOERROR"
+    domain_category: str = "other"
 
 
 @dataclass(frozen=True)
