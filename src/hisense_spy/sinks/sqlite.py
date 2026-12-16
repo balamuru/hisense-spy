@@ -12,6 +12,18 @@ from typing import Any
 from hisense_spy.models import PrivacyAuditReport, TelemetrySnapshot
 
 _SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS devices (
+    device_key TEXT PRIMARY KEY,
+    tv_host TEXT NOT NULL,
+    manufacturer TEXT NOT NULL,
+    model TEXT NOT NULL,
+    device TEXT NOT NULL,
+    board TEXT NOT NULL,
+    android_release TEXT NOT NULL,
+    build_id TEXT NOT NULL,
+    last_seen_ts REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS uid_catalog (
     uid INTEGER PRIMARY KEY,
     primary_label TEXT NOT NULL,
@@ -276,6 +288,36 @@ class SqliteSink:
                 "INSERT INTO privacy_audits (ts, tv_host, report_json) VALUES (?, ?, ?)",
                 (report.timestamp, report.tv_host, json.dumps(report.to_dict())),
             )
+            dev = report.device
+            dev_key = f"{dev.manufacturer}:{dev.device}:{dev.board}" if dev.device else report.tv_host
+            self._conn.execute(
+                """
+                INSERT INTO devices (
+                    device_key, tv_host, manufacturer, model, device, board,
+                    android_release, build_id, last_seen_ts
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(device_key) DO UPDATE SET
+                    tv_host = excluded.tv_host,
+                    manufacturer = excluded.manufacturer,
+                    model = excluded.model,
+                    device = excluded.device,
+                    board = excluded.board,
+                    android_release = excluded.android_release,
+                    build_id = excluded.build_id,
+                    last_seen_ts = excluded.last_seen_ts
+                """,
+                (
+                    dev_key,
+                    report.tv_host,
+                    dev.manufacturer,
+                    dev.model,
+                    dev.device,
+                    dev.board,
+                    dev.android_release,
+                    dev.build_id,
+                    report.timestamp,
+                ),
+            )
             self._conn.commit()
 
     def prune_old_data(self, *, now: float | None = None, retention_days: int | None = None) -> dict[str, int]:
@@ -322,6 +364,14 @@ class TelemetryRepository:
                 "SELECT * FROM power_samples ORDER BY ts DESC LIMIT 1"
             ).fetchone()
             return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def get_devices(self) -> list[dict[str, Any]]:
+        conn = self._open()
+        try:
+            rows = conn.execute("SELECT * FROM devices ORDER BY last_seen_ts DESC").fetchall()
+            return [dict(r) for r in rows]
         finally:
             conn.close()
 

@@ -12,11 +12,11 @@ description: >-
 
 ## Target Device Profile
 
-> **Local device identifiers (`TV_HOST`, `TV_MAC`, `TV_NAME`, `TV_ADB_PORT`) live in the gitignored `.env` file** — read `.env` before running raw ADB commands and never commit hardware MACs, ISP IPv6 prefixes, or personal account data into markdown or fixtures.
+> **Config vs. Runtime State:** Deployment settings live in gitignored `.env` (`TV_HOST=auto` + optional `TV_NAME`/`TV_UUID` filter), while the resolved LAN IP & Cast UUID are discovered via SSDP/Cast and persisted in `./data/device_state.json` (gitignored). Never commit hardware MACs, ISP IPv6 prefixes, or personal account data into markdown or fixtures.
 
 - **Hardware / Model:** Hisense `SmartTV 4K` (`product: lushan-NF`, `device: lushan`, `board: his9603`)
 - **OS / Kernel:** Android 12 (API 31), Build `STT2.230929.001.10901`, Linux `5.4.302`
-- **LAN Address / MAC:** Read `TV_HOST` and `TV_MAC` from local `.env` (interface `wlan0`)
+- **LAN Discovery / State:** `uv run hisense-spy discover --save` resolves the TV via SSDP (`239.255.255.250:1900`) + Cast `:8008` and persists state in `./data/device_state.json` (self-heals automatically on DHCP IP changes).
 - **ADB Endpoint:** `$TV_HOST:$TV_ADB_PORT` (default port `5555`)
 - **Other Discovered Ports:**
   - `6466` / `6467` — Android TV Remote v2 (TLS control / pairing)
@@ -36,6 +36,7 @@ description: >-
 Preferred project CLI (loads `.env` automatically, enforces read-only allowlist, PII scrubbing, and auto-detects `.tools/platform-tools/adb` or system `adb`):
 
 ```bash
+uv run hisense-spy discover --save # SSDP + Cast :8008 LAN discovery -> ./data/device_state.json
 uv run hisense-spy probe
 uv run hisense-spy audit
 uv run hisense-spy snapshot

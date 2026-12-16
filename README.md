@@ -12,6 +12,7 @@ Built around a **zero-dependency Python core library** with pluggable sinks and 
 
 ## Key Features
 
+- **Self-Healing Auto-Discovery (`TV_HOST=auto`):** Probes the LAN via SSDP + Cast `:8008`, matches your TV by UUID/name/manufacturer, persists resolved state in `./data/device_state.json` (and SQLite `devices` table), and automatically re-discovers the TV if DHCP changes its IP.
 - **Strictly Passive Read-Only Guardrail:** `AdbTransport` enforces an explicit read-only shell command allowlist and blocks mutating commands or shell chaining (`pm disable-user`, `settings put`, `input`, `reboot`, etc.).
 - **Mandatory PII Scrubbing at Ingest:** Deterministic redaction of emails, Google limited-account IDs, bearer tokens, and Wi-Fi credentials from `dumpsys jobscheduler` and settings before data reaches SQLite, Prometheus, JSONL, or the Web UI.
 - **Standby Leak Detection:** Correlates live per-UID TX/RX byte deltas with `dumpsys power` (`mWakefulness`) to highlight packages transmitting data while the TV is `Asleep` or `Dozing`.
@@ -65,7 +66,7 @@ hisense-spy/
 │       ├── prometheus.py           # Optional Prometheus /metrics exporter
 │       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
 ├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
-├── tests/                          # 62 offline pytest assertions + scrubbed TV fixtures
+├── tests/                          # 66 offline pytest assertions + scrubbed TV fixtures
 ├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules
 └── .agents/skills/hisense-tv-spy/  # Living project skill & empirical learnings log
 ```
@@ -97,7 +98,10 @@ Configuration precedence: **CLI flags → OS environment variables → `.env` �
 # Install core + Prometheus + Web + Dev test extras
 uv sync --extra all --extra dev
 
-# One-shot read-only probes
+# Discover your TV on the LAN (and cache its IP/UUID into ./data/device_state.json)
+uv run hisense-spy discover --save
+
+# One-shot read-only probes (automatically uses cached/discovered IP when TV_HOST=auto)
 uv run hisense-spy probe
 uv run hisense-spy audit
 uv run hisense-spy snapshot
@@ -135,8 +139,9 @@ engine.close()
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `TV_HOST` / `TV_ADB_PORT` | `192.168.1.100` / `5555` | Target TV LAN address and ADB port (set your real IP in `.env`) |
-| `TV_MAC` | `00:00:00:00:00:00` | Optional local reference MAC address in `.env` (for DHCP/LAN rediscovery) |
+| `TV_HOST` / `TV_ADB_PORT` | `auto` / `5555` | `auto` discovers via SSDP/Cast and caches IP in `DEVICE_STATE_PATH` (or set an explicit static IP) |
+| `TV_NAME` / `TV_UUID` | *(empty)* | Optional friendly-name or DIAL UUID filter when `TV_HOST=auto` on multi-TV LANs |
+| `DEVICE_STATE_PATH` | `./data/device_state.json` | Persisted runtime TV state (last known IP, UUID, model) — separate from `.env` |
 | `ADB_BINARY` | `auto` | Checks `HISENSE_SPY_ADB`, `./.tools/platform-tools/adb`, then system `PATH` |
 | `ADB_KEYS_DIR` | `./data/adb-keys` | Persistent directory for ADB RSA keys (`ANDROID_USER_HOME` / `ADB_VENDOR_KEYS`) |
 | `POLL_FAST_SEC` / `POLL_SLOW_SEC` | `15` / `300` | Tiered polling intervals (seconds) |
@@ -193,7 +198,7 @@ docker compose --profile grafana up -d --build
 
 ## Testing
 
-All 62 automated tests (parsers, PII scrubbing, read-only guardrails, delta/standby math, core dependency isolation, SQLite repo, Prometheus cardinality, FastAPI REST/SSE, and Docker Compose validation) run completely offline using scrubbed fixtures in `tests/fixtures/`:
+All 66 automated tests (parsers, PII scrubbing, read-only guardrails, discovery/self-healing, delta/standby math, core dependency isolation, SQLite repo, Prometheus cardinality, FastAPI REST/SSE, and Docker Compose validation) run completely offline using scrubbed fixtures in `tests/fixtures/`:
 
 ```bash
 uv run pytest -v

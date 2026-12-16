@@ -63,6 +63,10 @@ class ReplayTransport:
     def serial(self) -> str:
         return self._serial
 
+    def set_host(self, new_host: str) -> None:
+        port = self._serial.rsplit(":", 1)[-1] if ":" in self._serial else "5555"
+        self._serial = f"{new_host}:{port}"
+
     def set_connected(self, state: bool) -> None:
         self._connected = state
 

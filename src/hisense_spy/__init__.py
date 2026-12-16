@@ -2,6 +2,14 @@
 
 from hisense_spy.collector import CollectorEngine
 from hisense_spy.config import Settings, load_settings
+from hisense_spy.discovery import (
+    DeviceStateStore,
+    DiscoveredTv,
+    DiscoveryError,
+    discover_tvs,
+    resolve_tv_host,
+    select_tv,
+)
 from hisense_spy.models import (
     DeviceInfo,
     ForegroundState,
@@ -38,6 +46,9 @@ __all__ = [
     "CastDialClient",
     "CollectorEngine",
     "DeviceInfo",
+    "DeviceStateStore",
+    "DiscoveredTv",
+    "DiscoveryError",
     "ForegroundState",
     "JsonlSink",
     "MediaSession",
@@ -60,7 +71,10 @@ __all__ = [
     "Transport",
     "TransportError",
     "UidIdentity",
+    "discover_tvs",
     "load_settings",
+    "resolve_tv_host",
     "scrub_pii",
+    "select_tv",
     "validate_readonly_command",
 ]

@@ -31,6 +31,12 @@ class AdbTransport:
     def serial(self) -> str:
         return f"{self.host}:{self.port}"
 
+    def set_host(self, new_host: str) -> None:
+        """Update target TV IP (used by TV_HOST=auto self-healing re-discovery)."""
+        if new_host and new_host != self.host:
+            self.host = new_host
+            self._connected = False
+
     def _build_env(self) -> dict[str, str]:
         env = dict(os.environ)
         if self.keys_dir:

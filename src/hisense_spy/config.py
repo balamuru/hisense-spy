@@ -97,11 +97,13 @@ def resolve_adb_binary(
 class Settings:
     """Runtime settings for hisense-spy core, sinks, and optional adapters."""
 
-    tv_host: str = "192.168.1.100"
+    tv_host: str = "auto"
+    tv_uuid: str = ""
     tv_mac: str = ""
     tv_adb_port: int = 5555
     tv_cast_port: int = 8008
-    tv_name: str = "Hisense Google TV"
+    tv_name: str = ""
+    device_state_path: str = "./data/device_state.json"
 
     adb_binary: str = "auto"
     adb_timeout_sec: float = 10.0
@@ -162,10 +164,12 @@ def load_settings(
     defaults = Settings()
     base = Settings(
         tv_host=str(get_raw("TV_HOST", defaults.tv_host)),
+        tv_uuid=str(get_raw("TV_UUID", defaults.tv_uuid)),
         tv_mac=str(get_raw("TV_MAC", defaults.tv_mac)),
         tv_adb_port=_as_int(get_raw("TV_ADB_PORT", defaults.tv_adb_port), defaults.tv_adb_port),
         tv_cast_port=_as_int(get_raw("TV_CAST_PORT", defaults.tv_cast_port), defaults.tv_cast_port),
         tv_name=str(get_raw("TV_NAME", defaults.tv_name)),
+        device_state_path=str(get_raw("DEVICE_STATE_PATH", defaults.device_state_path)),
         adb_binary=str(get_raw("ADB_BINARY", defaults.adb_binary)),
         adb_timeout_sec=_as_float(
             get_raw("ADB_TIMEOUT_SEC", defaults.adb_timeout_sec), defaults.adb_timeout_sec

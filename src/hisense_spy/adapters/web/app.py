@@ -208,6 +208,10 @@ def create_app(
     def api_audit() -> dict[str, Any]:
         return {"audit": repo.get_latest_audit()}
 
+    @app.get("/api/devices")
+    def api_devices() -> dict[str, Any]:
+        return {"items": repo.get_devices()}
+
     @app.get("/api/stream")
     async def api_stream(once: bool = Query(default=False)) -> StreamingResponse:
         loop = asyncio.get_running_loop()

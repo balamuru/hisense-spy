@@ -13,6 +13,12 @@ from typing import Sequence
 
 from hisense_spy.collector import CollectorEngine
 from hisense_spy.config import Settings, load_settings
+from hisense_spy.discovery import (
+    DeviceStateStore,
+    discover_tvs,
+    resolve_tv_host,
+    select_tv,
+)
 from hisense_spy.sinks.base import TelemetrySink
 from hisense_spy.sinks.jsonl import JsonlSink
 from hisense_spy.sinks.sqlite import SqliteSink
@@ -31,27 +37,83 @@ def _fmt_bytes(num: int) -> str:
     return f"{num} B"
 
 
-def _build_transport(settings: Settings, replay_dir: str | None = None) -> Transport:
+def _build_transport(
+    settings: Settings, replay_dir: str | None = None
+) -> tuple[Transport, str]:
     if replay_dir:
-        return ReplayTransport.from_fixture_dir(Path(replay_dir), serial=settings.adb_serial)
-    return AdbTransport(
-        host=settings.tv_host,
-        port=settings.tv_adb_port,
-        adb_binary=settings.resolved_adb_binary(),
-        timeout_sec=settings.adb_timeout_sec,
-        keys_dir=settings.adb_keys_dir,
+        host = settings.tv_host if settings.tv_host.lower() != "auto" else "192.168.1.100"
+        return ReplayTransport.from_fixture_dir(
+            Path(replay_dir), serial=f"{host}:{settings.tv_adb_port}"
+        ), host
+    resolved_ip, _ = resolve_tv_host(settings)
+    return (
+        AdbTransport(
+            host=resolved_ip,
+            port=settings.tv_adb_port,
+            adb_binary=settings.resolved_adb_binary(),
+            timeout_sec=settings.adb_timeout_sec,
+            keys_dir=settings.adb_keys_dir,
+        ),
+        resolved_ip,
     )
 
 
+def _cmd_discover(args: argparse.Namespace, settings: Settings) -> int:
+    candidates = discover_tvs(
+        timeout_sec=args.timeout,
+        cast_port=settings.tv_cast_port,
+        adb_port=settings.tv_adb_port,
+    )
+    selected = select_tv(
+        candidates,
+        tv_uuid=settings.tv_uuid,
+        tv_name=settings.tv_name,
+    )
+    saved_path: str | None = None
+    if args.save and selected is not None:
+        store = DeviceStateStore(settings.device_state_path)
+        store.save(selected)
+        saved_path = str(store.path)
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "candidates": [c.to_dict() for c in candidates],
+                    "selected": selected.to_dict() if selected else None,
+                    "saved_to": saved_path,
+                },
+                indent=2,
+            )
+        )
+        return 0 if candidates else 1
+
+    if not candidates:
+        print("No DIAL/Google TV devices discovered on the local network.")
+        return 1
+
+    print(f"Discovered {len(candidates)} TV/DIAL device(s):")
+    for c in candidates:
+        mark = "*" if selected and c.ip == selected.ip else " "
+        adb_lbl = f"ADB:{c.adb_port}=OPEN" if c.adb_open else f"ADB:{c.adb_port}=closed"
+        print(
+            f" {mark} {c.ip:<15} | {c.friendly_name or 'Unknown':<20} | "
+            f"{c.manufacturer} {c.model_name} | {adb_lbl} | uuid={c.device_uuid or 'n/a'}"
+        )
+    if saved_path:
+        print(f"\nSaved selected TV state to {saved_path}")
+    return 0
+
+
 def _cmd_probe(args: argparse.Namespace, settings: Settings) -> int:
-    transport = _build_transport(settings, args.replay_dir)
-    cast = None if args.replay_dir else CastDialClient(settings.tv_host, settings.tv_cast_port)
+    transport, resolved_ip = _build_transport(settings, args.replay_dir)
+    cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
     engine = CollectorEngine(transport, settings, cast_client=cast)
     try:
         info = engine.probe_device()
         cast_ok = cast.is_reachable() if cast else None
         payload = {
-            "adb_serial": settings.adb_serial,
+            "adb_serial": transport.serial,
             "adb_connected": True,
             "cast_reachable": cast_ok,
             "device": {
@@ -69,14 +131,14 @@ def _cmd_probe(args: argparse.Namespace, settings: Settings) -> int:
         else:
             print(f"TV Connected: {info.manufacturer} {info.model} ({info.device}/{info.board})")
             print(f"OS / Build:   Android {info.android_release} (API {info.sdk_int}) | {info.build_id}")
-            print(f"ADB Serial:   {settings.adb_serial} | Cast :8008 reachable: {cast_ok}")
+            print(f"ADB Serial:   {transport.serial} | Cast :8008 reachable: {cast_ok}")
         return 0
     finally:
         engine.close()
 
 
 def _cmd_audit(args: argparse.Namespace, settings: Settings) -> int:
-    transport = _build_transport(settings, args.replay_dir)
+    transport, _ = _build_transport(settings, args.replay_dir)
     engine = CollectorEngine(transport, settings)
     try:
         report = engine.collect_audit()
@@ -104,8 +166,8 @@ def _cmd_audit(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _cmd_snapshot(args: argparse.Namespace, settings: Settings) -> int:
-    transport = _build_transport(settings, args.replay_dir)
-    cast = None if args.replay_dir else CastDialClient(settings.tv_host, settings.tv_cast_port)
+    transport, resolved_ip = _build_transport(settings, args.replay_dir)
+    cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
     engine = CollectorEngine(transport, settings, cast_client=cast)
     try:
         snap = engine.collect_once(include_slow=True)
@@ -113,7 +175,7 @@ def _cmd_snapshot(args: argparse.Namespace, settings: Settings) -> int:
             print(json.dumps(snap.to_dict(), indent=2))
             return 0
         print(
-            f"=== Snapshot ({settings.tv_host}) | ADB={snap.adb_connected} | "
+            f"=== Snapshot ({snap.tv_host}) | ADB={snap.adb_connected} | "
             f"Power={snap.power.wakefulness} | Active={snap.foreground.active_package or 'none'} | "
             f"{snap.poll_duration_ms:.0f} ms ==="
         )
@@ -150,8 +212,8 @@ def _cmd_daemon(args: argparse.Namespace, settings: Settings) -> int:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    transport = _build_transport(settings, args.replay_dir)
-    cast = None if args.replay_dir else CastDialClient(settings.tv_host, settings.tv_cast_port)
+    transport, resolved_ip = _build_transport(settings, args.replay_dir)
+    cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
 
     sinks: list[TelemetrySink] = []
     if settings.enable_sqlite:
@@ -242,6 +304,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p_disc = sub.add_parser("discover", help="Discover Google TV / DIAL devices on the LAN via SSDP")
+    p_disc.add_argument("--timeout", type=float, default=2.5, help="SSDP discovery window in seconds")
+    p_disc.add_argument("--save", action="store_true", help="Save matched TV state to DEVICE_STATE_PATH")
+    p_disc.add_argument("--json", action="store_true", help="Output JSON")
+
     p_probe = sub.add_parser("probe", help="Verify ADB connectivity and print TV device info")
     p_probe.add_argument("--json", action="store_true", help="Output JSON")
 
@@ -308,6 +375,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     settings = load_settings(env_file=args.env_file, overrides=overrides)
 
+    if args.command == "discover":
+        return _cmd_discover(args, settings)
     if args.command == "probe":
         return _cmd_probe(args, settings)
     if args.command == "audit":

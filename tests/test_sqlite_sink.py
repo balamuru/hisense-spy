@@ -122,4 +122,8 @@ def test_repository_queries_top_talkers_standby_leaks_and_retention(tmp_path: Pa
 
     audit = repo.get_latest_audit()
     assert audit is not None
-    assert audit["tv_host"] == "192.168.1.100"
+    assert audit["tv_host"] == "192.168.1.120"
+
+    devices = repo.get_devices()
+    assert len(devices) == 1
+    assert devices[0]["manufacturer"] == "Hisense"

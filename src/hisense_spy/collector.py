@@ -5,13 +5,19 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Sequence
+from typing import Callable, Sequence
 
 from hisense_spy.analysis.audit import build_privacy_audit
 from hisense_spy.analysis.catalog import UidCatalog
 from hisense_spy.analysis.deltas import DeltaTracker
 from hisense_spy.analysis.endpoints import RdnsResolver, enrich_sockets
 from hisense_spy.config import Settings
+from hisense_spy.discovery import (
+    DeviceStateStore,
+    DiscoveredTv,
+    DiscoveryError,
+    resolve_tv_host,
+)
 from hisense_spy.models import (
     ConnectivityInfo,
     DeviceInfo,
@@ -50,6 +56,8 @@ class CollectorEngine:
         sinks: Sequence[TelemetrySink] = (),
         cast_client: CastDialClient | None = None,
         rdns: RdnsResolver | None = None,
+        state_store: DeviceStateStore | None = None,
+        discover_fn: Callable[[], list[DiscoveredTv]] | None = None,
     ) -> None:
         self.transport = transport
         self.settings = settings
@@ -58,6 +66,11 @@ class CollectorEngine:
         self.rdns = rdns or RdnsResolver(
             enabled=settings.enable_rdns, timeout_sec=settings.rdns_timeout_sec
         )
+        self._state_store = state_store or DeviceStateStore(settings.device_state_path)
+        self._discover_fn = discover_fn
+        # Track the active resolved TV IP (differs from settings.tv_host when TV_HOST=auto)
+        serial_host = transport.serial.rsplit(":", 1)[0] if ":" in transport.serial else settings.tv_host
+        self._active_tv_host: str = serial_host if serial_host and serial_host != "auto" else settings.tv_host
         self.catalog = UidCatalog()
         self.delta_tracker = DeltaTracker()
         self._device_info: DeviceInfo | None = None
@@ -96,10 +109,41 @@ class CollectorEngine:
             except Exception:
                 logger.exception("Sink %s failed during on_audit", type(sink).__name__)
 
+    def _try_rediscover_host(self) -> bool:
+        """When TV_HOST=auto, probe LAN via SSDP/Cast to recover from DHCP IP changes."""
+        if self.settings.tv_host.strip().lower() != "auto":
+            return False
+        try:
+            new_ip, tv = resolve_tv_host(
+                self.settings,
+                state_store=self._state_store,
+                discover_fn=self._discover_fn,
+                force_discover=True,
+            )
+        except DiscoveryError as exc:
+            logger.warning("Auto re-discovery did not find a TV: %s", exc)
+            return False
+
+        if new_ip and new_ip != self._active_tv_host:
+            logger.info(
+                "Self-healed TV IP change: %s -> %s (%s)",
+                self._active_tv_host,
+                new_ip,
+                tv.friendly_name if tv else "discovered",
+            )
+            self._active_tv_host = new_ip
+            if hasattr(self.transport, "set_host"):
+                self.transport.set_host(new_ip)
+            if self.cast_client is not None:
+                self.cast_client.host = new_ip
+            return True
+        return False
+
     def probe_device(self) -> DeviceInfo:
         """Read static device properties over ADB."""
         if not self.transport.is_connected():
-            self.transport.connect()
+            if not self.transport.connect() and self._try_rediscover_host():
+                self.transport.connect()
         manufacturer = self.transport.shell("getprop ro.product.manufacturer").strip()
         model = self.transport.shell("getprop ro.product.model").strip()
         device = self.transport.shell("getprop ro.product.device").strip()
@@ -115,7 +159,7 @@ class CollectorEngine:
             android_release=release,
             sdk_int=int(sdk_raw) if sdk_raw.isdigit() else 0,
             build_id=build_id,
-            tv_host=self.settings.tv_host,
+            tv_host=self._active_tv_host,
             adb_port=self.settings.tv_adb_port,
         )
         self._device_info = info
@@ -161,7 +205,7 @@ class CollectorEngine:
 
         report = build_privacy_audit(
             timestamp=ts,
-            tv_host=self.settings.tv_host,
+            tv_host=self._active_tv_host,
             device=self._device_info,
             catalog=self.catalog,
             global_settings=global_s,
@@ -186,6 +230,8 @@ class CollectorEngine:
                 if ts < self._next_reconnect_ts:
                     raise TransportError("Waiting for reconnect backoff window.")
                 ok = self.transport.connect()
+                if not ok and self._try_rediscover_host():
+                    ok = self.transport.connect()
                 if not ok:
                     raise TransportError(f"Unable to connect to ADB at {self.transport.serial}")
 
@@ -224,7 +270,7 @@ class CollectorEngine:
             duration_ms = round((time.monotonic() - t0) * 1000.0, 2)
             snapshot = TelemetrySnapshot(
                 timestamp=ts,
-                tv_host=self.settings.tv_host,
+                tv_host=self._active_tv_host,
                 adb_connected=True,
                 cast_reachable=True,
                 poll_duration_ms=duration_ms,
@@ -252,7 +298,7 @@ class CollectorEngine:
             logger.warning("TV poll failed (%s); next reconnect in %.1fs", exc, self._next_reconnect_ts - ts)
             snapshot = TelemetrySnapshot(
                 timestamp=ts,
-                tv_host=self.settings.tv_host,
+                tv_host=self._active_tv_host,
                 adb_connected=False,
                 cast_reachable=cast_ok,
                 error=str(exc),
