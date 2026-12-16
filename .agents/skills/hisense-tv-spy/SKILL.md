@@ -56,7 +56,7 @@ $ADB devices -l
   1. Check if the TV changed IP via DHCP (discover via SSDP `239.255.255.250:1900` or scan the LAN `/24` for ports `8008`/`6466`/`5555` matching `TV_MAC` in `.env`).
   2. Check if TV USB/Wireless Debugging was toggled off in **Settings → System → Developer options**.
 - **If `offline`:** Run `$ADB disconnect "$TV_HOST:$TV_ADB_PORT" && $ADB connect "$TV_HOST:$TV_ADB_PORT"`.
-- **Docker / Raspberry Pi (`arm64`):** `Dockerfile` uses `python:3.12-slim` + Debian `adb` (multi-arch). Always keep `./data:/data` mounted (`ADB_KEYS_DIR=/data/adb-keys`) so ADB RSA keys survive rebuilds without re-prompting the TV.
+- **Docker / Raspberry Pi (`arm64`):** `Dockerfile` uses `python:3.12-slim` + Debian `adb` (multi-arch `vinaybalamuru/hisense-spy`). Use `./manage.sh` (interactive or `./manage.sh build|start|stop|logs|status|push|sync-keys`), `docker-compose.yml` (Docker Hub image), and `docker-compose.local-build.yml` (local build override). Keep `./data:/data` mounted (`ADB_KEYS_DIR=/data/adb-keys`) so ADB RSA keys survive rebuilds.
 
 ---
 

@@ -1,0 +1,9 @@
+# Local development build override — builds from your working tree instead of pulling Docker Hub.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.local-build.yml up --build -d
+services:
+  hisense-spy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vinaybalamuru/hisense-spy:local-dev
+    pull_policy: build

@@ -1,6 +1,10 @@
 # Multi-arch image supporting both linux/amd64 (PC) and linux/arm64 (Raspberry Pi 3/4/5)
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.title="hisense-spy" \
+      org.opencontainers.image.description="Passive telemetry, standby-leak detector, and privacy monitor for Hisense Smart Google TV" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ADB_BINARY=/usr/bin/adb \
@@ -8,6 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/data/adb-keys \
     ANDROID_USER_HOME=/data/adb-keys \
     ADB_VENDOR_KEYS=/data/adb-keys \
+    DEVICE_STATE_PATH=/data/device_state.json \
     SQLITE_PATH=/data/telemetry.db \
     PROMETHEUS_HOST=0.0.0.0 \
     PROMETHEUS_PORT=9108 \
@@ -26,7 +31,7 @@ RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin hisense \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 
 RUN pip install --no-cache-dir ".[all]"
