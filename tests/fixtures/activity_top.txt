@@ -1,0 +1,3 @@
+  ACTIVITY com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.MainActivity f82f6c2 pid=(not running)
+  ACTIVITY com.netflix.ninja/.MainActivity dea6338 pid=15940
+  ACTIVITY com.google.android.apps.tv.launcherx/.home.HomeActivity c4ac214 pid=16092

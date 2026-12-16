@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>hisense-spy — Passive TV Telemetry</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>hisense-spy</h1>
+      <span class="subtitle">Passive Google TV Telemetry &amp; Privacy Monitor</span>
+    </div>
+    <div class="status-pills" id="status-pills" aria-live="polite">
+      <span class="pill" id="pill-adb">ADB: …</span>
+      <span class="pill" id="pill-power">Power: …</span>
+      <span class="pill" id="pill-app">App: …</span>
+      <button type="button" id="btn-refresh" class="btn">Refresh</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="cards" aria-label="Summary metrics">
+      <article class="card">
+        <h2>24h Transmitted (TX)</h2>
+        <p class="metric" id="m-tx">—</p>
+      </article>
+      <article class="card">
+        <h2>24h Received (RX)</h2>
+        <p class="metric" id="m-rx">—</p>
+      </article>
+      <article class="card card-alert">
+        <h2>Standby TX Leaks</h2>
+        <p class="metric" id="m-leaks">—</p>
+        <p class="hint" id="m-leaks-sub">Packages transmitting while Asleep</p>
+      </article>
+      <article class="card">
+        <h2>Active Sockets / DNS Bypass</h2>
+        <p class="metric" id="m-sockets">—</p>
+        <p class="hint" id="m-flags-sub">High-risk privacy flags: —</p>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 id="standby-heading">Standby Leak Watchlist (TX while TV Asleep)</h2>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="standby-heading" class="table-wrapper">
+        <table class="data-table table-standby">
+          <caption class="sr-only">Packages transmitting bytes while TV is in standby</caption>
+          <thead>
+            <tr>
+              <th>Package / UID</th>
+              <th>Category</th>
+              <th>Standby TX</th>
+              <th>Standby RX</th>
+              <th>Events</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-leaks">
+            <tr><td colspan="5" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 id="talkers-heading">Top Talkers (24h Window)</h2>
+        <label class="filter-label">
+          Category:
+          <select id="cat-filter">
+            <option value="">All</option>
+            <option value="hisense_vidaa">Hisense / VIDAA</option>
+            <option value="mediatek">MediaTek</option>
+            <option value="google_tv">Google TV</option>
+            <option value="streaming_app">Streaming Apps</option>
+            <option value="android_system">Android System</option>
+            <option value="kernel_root">Kernel / Root</option>
+          </select>
+        </label>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="talkers-heading" class="table-wrapper">
+        <table class="data-table table-talkers">
+          <caption class="sr-only">Top transmitting and receiving TV packages</caption>
+          <thead>
+            <tr>
+              <th>Package / UID</th>
+              <th>Category</th>
+              <th>TX Bytes</th>
+              <th>RX Bytes</th>
+              <th>Standby TX</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-talkers">
+            <tr><td colspan="5" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 id="sockets-heading">Live Outbound Sockets</h2>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="sockets-heading" class="table-wrapper">
+        <table class="data-table table-sockets">
+          <caption class="sr-only">Live non-listening sockets attributed by UID</caption>
+          <thead>
+            <tr>
+              <th>Package / UID</th>
+              <th>Scope</th>
+              <th>Proto / State</th>
+              <th>Remote Endpoint</th>
+              <th>rDNS</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-sockets">
+            <tr><td colspan="5" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 id="audit-heading">Passive Privacy Audit &amp; Hidden Flags</h2>
+        <span class="muted" id="audit-meta"></span>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="audit-heading" class="table-wrapper">
+        <table class="data-table table-audit">
+          <caption class="sr-only">Privacy settings and audit findings</caption>
+          <thead>
+            <tr>
+              <th>Flag</th>
+              <th>Risk</th>
+              <th>Value</th>
+              <th>Note</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-audit">
+            <tr><td colspan="4" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

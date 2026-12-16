@@ -1,0 +1,4 @@
+  * ServiceRecord{13348a3 u0 com.vt.tv.smartsense/com.hisense.tv.smartsense.module.amstate.service.AmStateService}
+  * ServiceRecord{12a994a u0 com.mediatek.tv.agent/com.mstar.netflixobserver.NetflixObserver}
+  * ServiceRecord{99c8776 u0 com.mediatek.airplaydaemon/.BootupService}
+  * ServiceRecord{2930492 u0 com.google.android.gms/.gcm.GcmService}

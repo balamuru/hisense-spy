@@ -1,0 +1,5 @@
+POWER MANAGER (dumpsys power)
+
+  mWakefulness=Awake
+  mLastWakeTime=3041254081 (2823663 ms ago)
+  mLastSleepTime=3025676170 (18401575 ms ago)

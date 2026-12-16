@@ -1,0 +1,95 @@
+"""Tests for FR-14: Basic Web Dashboard REST/SSE adapter, PII hygiene, and ADB decoupling."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from hisense_spy.adapters.web.app import LiveEventSink, create_app
+from hisense_spy.collector import CollectorEngine
+from hisense_spy.config import Settings
+from hisense_spy.scrub import contains_email
+from hisense_spy.sinks.sqlite import SqliteSink
+from hisense_spy.transport.replay import ReplayTransport
+
+FIXTURES = Path(__file__).parent / "fixtures"
+WEB_ADAPTER_DIR = Path(__file__).resolve().parents[1] / "src" / "hisense_spy" / "adapters" / "web"
+
+
+def _seed_db(db_path: Path) -> LiveEventSink:
+    sink = SqliteSink(db_path)
+    bus = LiveEventSink()
+    transport = ReplayTransport.from_fixture_dir(FIXTURES)
+    engine = CollectorEngine(transport, Settings(enable_rdns=False), sinks=[sink, bus])
+    try:
+        engine.collect_once(include_slow=True, now=1_800_000_000.0)
+    finally:
+        engine.close()
+    return bus
+
+
+def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
+    db_path = tmp_path / "web_test.db"
+    bus = _seed_db(db_path)
+    app = create_app(sqlite_path=db_path, live_sink=bus)
+    client = TestClient(app)
+
+    # HTML index
+    r_idx = client.get("/")
+    assert r_idx.status_code == 200
+    assert "hisense-spy" in r_idx.text
+
+    for path in (
+        "/api/health",
+        "/api/overview",
+        "/api/talkers",
+        "/api/talkers?category=hisense_vidaa",
+        "/api/standby-leaks",
+        "/api/sockets",
+        "/api/audit",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200, f"{path} failed: {resp.text}"
+        body = resp.text
+        assert not contains_email(body), f"Raw email leaked in {path}"
+        parsed = json.loads(body)
+        assert isinstance(parsed, dict)
+
+    health = client.get("/api/health").json()
+    assert health["adb_connected"] is True
+    assert health["wakefulness"] == "Awake"
+
+    sockets = client.get("/api/sockets").json()["items"]
+    assert any(s["scope"] == "dns_bypass" for s in sockets)
+
+
+def test_sse_stream_emits_snapshot_event(tmp_path: Path) -> None:
+    db_path = tmp_path / "sse_test.db"
+    bus = _seed_db(db_path)
+    app = create_app(sqlite_path=db_path, live_sink=bus)
+    client = TestClient(app)
+
+    resp = client.get("/api/stream?once=true")
+    assert resp.status_code == 200
+    assert "text/event-stream" in resp.headers["content-type"]
+    assert "event: snapshot" in resp.text
+    assert '"wakefulness": "Awake"' in resp.text
+
+
+def test_web_adapter_has_no_transport_import() -> None:
+    """Enforce architectural decoupling: Web adapter must never import hisense_spy.transport."""
+    violations: list[str] = []
+    for py_file in sorted(WEB_ADAPTER_DIR.rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if "hisense_spy.transport" in alias.name:
+                        violations.append(f"{py_file.name}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if "hisense_spy.transport" in node.module:
+                    violations.append(f"{py_file.name}: from {node.module} import ...")
+    assert violations == []

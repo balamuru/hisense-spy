@@ -1,0 +1,1 @@
+vt_hdmi_arc_location=3

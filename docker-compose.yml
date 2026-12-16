@@ -1,0 +1,61 @@
+services:
+  hisense-spy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hisense-spy:latest
+    container_name: hisense-spy
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ADB_BINARY: /usr/bin/adb
+      ADB_KEYS_DIR: /data/adb-keys
+      SQLITE_PATH: /data/telemetry.db
+      PROMETHEUS_HOST: 0.0.0.0
+      WEB_HOST: 0.0.0.0
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+      - "${PROMETHEUS_PORT:-9108}:9108"
+    volumes:
+      # Persists SQLite DB and ADB RSA keys (/data/adb-keys) across rebuilds
+      - ./data:/data
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: hisense-spy-prometheus
+    profiles: ["grafana"]
+    restart: unless-stopped
+    depends_on:
+      - hisense-spy
+    ports:
+      - "${PROMETHEUS_UI_PORT:-9090}:9090"
+    volumes:
+      - ./deploy/grafana/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+
+  grafana:
+    image: grafana/grafana-oss:latest
+    container_name: hisense-spy-grafana
+    profiles: ["grafana"]
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-hisense-spy}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./deploy/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./deploy/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - grafana_data:/var/lib/grafana
+
+volumes:
+  prometheus_data:
+  grafana_data:

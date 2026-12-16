@@ -1,0 +1,59 @@
+# hisense-spy Empirical Learnings Log
+
+> **Self-improvement memory for coding agents.** Append dated, PII-free findings discovered from live TV sessions, parser debugging, or network captures. Promote stable, high-signal facts into `../SKILL.md`.
+
+---
+
+## 2026-12-15 — Initial Discovery & Read-Only ADB Probe
+
+### Device & Firmware Baseline
+- Confirmed device: Hisense `SmartTV 4K`, `ro.product.device=lushan`, `ro.product.board=his9603`, Android 12 (API 31), build `STT2.230929.001.10901`, kernel `5.4.302`.
+- Connected over LAN ADB (`$TV_HOST:$TV_ADB_PORT` configured in gitignored `.env`) using standalone Google `platform-tools` (`adb` 37.0.3) stored in `.tools/platform-tools/adb`.
+- Unauthenticated LAN services also active: Cast/DIAL (`8008`/`8009`), Android TV Remote v2 (`6466`/`6467`), DLNA MediaRenderer (`38400`, `com.vt.tv.dlna`), Netflix MDX (`9080`).
+
+### Verified Command Quirks (Android 12 SELinux)
+- `netstat -tupn` fails with `/proc/*: Permission denied`.
+- `ss -tupn` works for listing addresses/ports, but prints `Cannot open netlink socket: Permission denied` and cannot show owning PIDs/process names.
+- `/proc/net/tcp`, `/proc/net/tcp6`, and `/proc/net/udp` **are readable without root** and include the exact decimal **UID** column, which maps cleanly to packages via `pm list packages -U`.
+- `dumpsys netstats --checkin` only prints `xt` (aggregate Wi-Fi totals). Adding `detail` (`dumpsys netstats detail --checkin`) exposes `xt`, `uid`, and `tag` sections in clean CSV (`b,<epoch>,<rxB>,<rxP>,<txB>,<txP>,<ops>`).
+
+### Early Privacy & Network Observations
+- Aggregate hourly `netstats` shows steady **~2–5 MB RX and ~2–4 MB TX per hour** across consecutive hours even when idle — prime target to break down by UID in the dashboard.
+- Notable settings observed:
+  - `acr_service_enable=1` (while `acr_support=false`)
+  - `location_mode=3`
+  - `package_verifier_user_consent=1`, `upload_apk_enable=1`
+- DNS observations:
+  - System `DnsAddresses` from `dumpsys connectivity` includes IPv6 Google DNS (`2001:4860:4860::8888`) in addition to the local router (`192.168.1.1` and router IPv6).
+  - Observed live UDP socket from UID `10089` (`com.netflix.ninja`) directly to `8.8.8.8:53` (hardcoded DNS bypass).
+- Shared UID caveat:
+  - Many Hisense/VT services (`com.vt.tv.smartsense`, `com.vt.tv.smartservice`, `com.vt.alexa`, `com.vt.tv.singlelisten`, `com.vt.tv.ota`, etc.) run under shared `uid:1000` (`system`), while others have dedicated UIDs (`com.vt.tv.aiot`=10082, `com.vt.tv.dlna`=10087, `com.vt.tv.evservice`=10088, `com.vt.udpserver`=10080, `com.vidaa.oemtabcontentprovider`=10109, `net.vidaatv.hisense.android.tv`=10110, `com.hisense.odinbrowser`=10084).
+- PII warning:
+  - `dumpsys jobscheduler` includes Google account email addresses in `com.google.android.location.reporting` and `com.google.android.gms.people` job names — any collector/exporter/log must scrub or hash account identifiers before storing or displaying shared reports.
+
+---
+
+## 2026-12-15 (Session 2) — Core Library, Live Standby Probe & Multi-Arch Containerization
+
+### Verified Command Latency & AppOps
+- `dumpsys netstats detail --checkin` outputs ~516 lines in **~80 ms** over Wi-Fi ADB (`xt` uses 1-hour buckets `d,3600`; `uid` uses 2-hour buckets `d,7200`).
+- `cmd appops query-op --user 0 GET_USAGE_STATS allow` works strictly read-only without root (returned `com.google.android.gms`).
+- `/proc/net/udp6` is readable without root and exposes UIDs using the same four 32-bit little-endian word format as `/proc/net/tcp6` (including IPv4-mapped `::ffff:x.x.x.x` addresses).
+
+### Live Standby & Top-Talker Baseline (`mWakefulness=Asleep`)
+- Baseline 24h per-UID TX/RX talkers from `netstats`:
+  - `com.netflix.ninja` (`10089`): ~34–36 MB TX / ~1.36–1.46 GB RX (plus live UDP socket to `8.8.8.8:53` bypassing local DNS)
+  - `com.google.android.apps.mediashell` (`10056`): ~26–27 MB TX / ~59–62 MB RX
+  - `com.mediatek.AirplayAPK` + `com.mediatek.airplaydaemon` (`10047`): ~10.2–10.7 MB TX / ~44–46 MB RX
+  - `uid=0` (`kernel_root`): ~5.2–5.5 MB TX
+  - `com.vt.tv.dlna` (`10087`): ~3.0–3.2 MB TX / ~7.1–7.5 MB RX
+  - `com.google.android.katniss` (`10057`): ~1.8 MB TX
+  - `com.google.android.apps.tv.launcherx` (`10054`): ~1.3 MB TX / ~47 MB RX
+- Even while `mWakefulness=Asleep`, active/CLOSE_WAIT WAN sockets were held by `com.netflix.ninja`, `com.google.android.gms`, `com.google.android.katniss`, `com.google.android.apps.mediashell`, `com.tubitv`, and `com.google.android.apps.tv.dreamx`.
+
+### Parser & Architecture Takeaways
+- **IPv6 local router DNS false-positive fix:** ISP-delegated IPv6 GUA router addresses in `DnsAddresses` have `is_global=True`, so compare DNS resolvers against the TV's own `LinkAddresses` `/64` prefix before flagging them as external third-party public DNS resolvers (such as `2001:4860:4860::8888`).
+- **Parallel rDNS:** Resolving unique WAN IPs concurrently via `RdnsResolver.lookup_many()` cut full live poll latency (including slow audit) from ~5.0s to ~2.0s.
+- **Raspberry Pi / Docker portability:** Google's `platform-tools-latest-linux.zip` is `x86_64`-only. In Docker, `python:3.12-slim` + Debian `apt-get install adb` provides native `adb` on both `linux/amd64` and `linux/arm64`. Mounting a persistent `ADB_KEYS_DIR` (`ANDROID_USER_HOME` + `ADB_VENDOR_KEYS`) preserves TV ADB authorization across container rebuilds.
+- **SSE LiveEventSink nuance:** Track `_latest_snapshot` separately from `on_audit` broadcasts so initial SSE clients always receive the latest power/socket snapshot event rather than a trailing audit summary.
+

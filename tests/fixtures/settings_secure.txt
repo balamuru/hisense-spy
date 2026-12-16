@@ -1,0 +1,2 @@
+location_mode=3
+limit_ad_tracking=0

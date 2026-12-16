@@ -1,0 +1,526 @@
+"""SQLite (WAL mode) persistence sink and shared read-only TelemetryRepository."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from hisense_spy.models import PrivacyAuditReport, TelemetrySnapshot
+
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS uid_catalog (
+    uid INTEGER PRIMARY KEY,
+    primary_label TEXT NOT NULL,
+    category TEXT NOT NULL,
+    packages_json TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS power_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    tv_host TEXT NOT NULL,
+    adb_connected INTEGER NOT NULL,
+    cast_reachable INTEGER,
+    wakefulness TEXT NOT NULL,
+    active_package TEXT NOT NULL,
+    active_activity TEXT NOT NULL,
+    poll_duration_ms REAL NOT NULL,
+    error TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_power_samples_ts ON power_samples(ts);
+
+CREATE TABLE IF NOT EXISTS netstats_buckets (
+    section TEXT NOT NULL,
+    iface TEXT NOT NULL,
+    uid INTEGER NOT NULL,
+    set_type TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    bucket_start_epoch INTEGER NOT NULL,
+    bucket_duration_s INTEGER NOT NULL,
+    rx_bytes INTEGER NOT NULL,
+    rx_packets INTEGER NOT NULL,
+    tx_bytes INTEGER NOT NULL,
+    tx_packets INTEGER NOT NULL,
+    ops INTEGER NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (section, iface, uid, set_type, tag, bucket_start_epoch)
+);
+CREATE INDEX IF NOT EXISTS idx_netstats_uid_start ON netstats_buckets(uid, bucket_start_epoch);
+
+CREATE TABLE IF NOT EXISTS traffic_deltas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    uid INTEGER NOT NULL,
+    primary_label TEXT NOT NULL,
+    category TEXT NOT NULL,
+    set_type TEXT NOT NULL,
+    wakefulness TEXT NOT NULL,
+    rx_bytes_delta INTEGER NOT NULL,
+    tx_bytes_delta INTEGER NOT NULL,
+    is_standby_leak INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_traffic_deltas_ts ON traffic_deltas(ts);
+CREATE INDEX IF NOT EXISTS idx_traffic_deltas_leak ON traffic_deltas(is_standby_leak, ts);
+
+CREATE TABLE IF NOT EXISTS socket_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    proto TEXT NOT NULL,
+    local_ip TEXT NOT NULL,
+    local_port INTEGER NOT NULL,
+    remote_ip TEXT NOT NULL,
+    remote_port INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    uid INTEGER NOT NULL,
+    primary_label TEXT NOT NULL,
+    category TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    rdns TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sockets_ts ON socket_observations(ts);
+CREATE INDEX IF NOT EXISTS idx_sockets_scope ON socket_observations(scope, ts);
+
+CREATE TABLE IF NOT EXISTS privacy_audits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    tv_host TEXT NOT NULL,
+    report_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audits_ts ON privacy_audits(ts);
+
+-- Phase 5 hook: ready for local DNS forwarder / AdGuard Home domain correlation
+CREATE TABLE IF NOT EXISTS dns_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    client_ip TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    qtype TEXT NOT NULL,
+    resolved_ip TEXT NOT NULL,
+    status TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dns_events_ip_ts ON dns_events(resolved_ip, ts);
+"""
+
+
+def _connect(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), timeout=15.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    return conn
+
+
+class SqliteSink:
+    """Persists telemetry snapshots and audits into a WAL-mode SQLite database."""
+
+    def __init__(self, path: Path | str, *, retention_days: int = 30) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.retention_days = retention_days
+        self._lock = threading.Lock()
+        self._conn = _connect(self.path)
+        with self._lock:
+            self._conn.executescript(_SCHEMA_SQL)
+            self._conn.commit()
+        self._last_prune = 0.0
+
+    def on_snapshot(self, snapshot: TelemetrySnapshot) -> None:
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO power_samples (
+                    ts, tv_host, adb_connected, cast_reachable, wakefulness,
+                    active_package, active_activity, poll_duration_ms, error
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot.timestamp,
+                    snapshot.tv_host,
+                    1 if snapshot.adb_connected else 0,
+                    None if snapshot.cast_reachable is None else (1 if snapshot.cast_reachable else 0),
+                    snapshot.power.wakefulness,
+                    snapshot.foreground.active_package,
+                    snapshot.foreground.active_activity,
+                    snapshot.poll_duration_ms,
+                    snapshot.error,
+                ),
+            )
+
+            if snapshot.uid_catalog:
+                cur.executemany(
+                    """
+                    INSERT INTO uid_catalog (uid, primary_label, category, packages_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(uid) DO UPDATE SET
+                        primary_label = excluded.primary_label,
+                        category = excluded.category,
+                        packages_json = excluded.packages_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    [
+                        (
+                            u.uid,
+                            u.primary_label,
+                            u.category,
+                            json.dumps(list(u.packages)),
+                            snapshot.timestamp,
+                        )
+                        for u in snapshot.uid_catalog
+                    ],
+                )
+
+            if snapshot.netstats_buckets:
+                cur.executemany(
+                    """
+                    INSERT INTO netstats_buckets (
+                        section, iface, uid, set_type, tag, bucket_start_epoch,
+                        bucket_duration_s, rx_bytes, rx_packets, tx_bytes, tx_packets, ops, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(section, iface, uid, set_type, tag, bucket_start_epoch)
+                    DO UPDATE SET
+                        bucket_duration_s = excluded.bucket_duration_s,
+                        rx_bytes = excluded.rx_bytes,
+                        rx_packets = excluded.rx_packets,
+                        tx_bytes = excluded.tx_bytes,
+                        tx_packets = excluded.tx_packets,
+                        ops = excluded.ops,
+                        updated_at = excluded.updated_at
+                    """,
+                    [
+                        (
+                            b.section,
+                            b.iface,
+                            b.uid,
+                            b.set_type,
+                            b.tag,
+                            b.bucket_start_epoch,
+                            b.bucket_duration_s,
+                            b.rx_bytes,
+                            b.rx_packets,
+                            b.tx_bytes,
+                            b.tx_packets,
+                            b.ops,
+                            snapshot.timestamp,
+                        )
+                        for b in snapshot.netstats_buckets
+                    ],
+                )
+
+            if snapshot.traffic_deltas:
+                cur.executemany(
+                    """
+                    INSERT INTO traffic_deltas (
+                        ts, uid, primary_label, category, set_type,
+                        wakefulness, rx_bytes_delta, tx_bytes_delta, is_standby_leak
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            d.timestamp,
+                            d.uid,
+                            d.primary_label,
+                            d.category,
+                            d.set_type,
+                            d.wakefulness,
+                            d.rx_bytes_delta,
+                            d.tx_bytes_delta,
+                            1 if d.is_standby_leak else 0,
+                        )
+                        for d in snapshot.traffic_deltas
+                    ],
+                )
+
+            if snapshot.sockets:
+                cur.executemany(
+                    """
+                    INSERT INTO socket_observations (
+                        ts, proto, local_ip, local_port, remote_ip, remote_port,
+                        state, uid, primary_label, category, scope, rdns
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            snapshot.timestamp,
+                            s.proto,
+                            s.local_ip,
+                            s.local_port,
+                            s.remote_ip,
+                            s.remote_port,
+                            s.state,
+                            s.uid,
+                            s.primary_label,
+                            s.category,
+                            s.scope,
+                            s.rdns,
+                        )
+                        for s in snapshot.sockets
+                    ],
+                )
+
+            self._conn.commit()
+
+        # Opportunistically prune once per hour
+        if self.retention_days > 0 and (snapshot.timestamp - self._last_prune) >= 3600:
+            self.prune_old_data(now=snapshot.timestamp)
+
+    def on_audit(self, report: PrivacyAuditReport) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO privacy_audits (ts, tv_host, report_json) VALUES (?, ?, ?)",
+                (report.timestamp, report.tv_host, json.dumps(report.to_dict())),
+            )
+            self._conn.commit()
+
+    def prune_old_data(self, *, now: float | None = None, retention_days: int | None = None) -> dict[str, int]:
+        """Delete raw samples older than retention_days while preserving uid_catalog."""
+        days = self.retention_days if retention_days is None else retention_days
+        if days <= 0:
+            return {}
+        ref = time.time() if now is None else now
+        cutoff = ref - (days * 86400)
+        deleted: dict[str, int] = {}
+        with self._lock:
+            for table in ("power_samples", "traffic_deltas", "socket_observations", "dns_events"):
+                cur = self._conn.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))
+                deleted[table] = cur.rowcount
+            self._conn.commit()
+            self._last_prune = ref
+        return deleted
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+
+class TelemetryRepository:
+    """Read-only query interface over the SQLite telemetry database.
+
+    Shared by CLI reports, the Basic Web Dashboard adapter, and future consumers (MCP, etc.).
+    """
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+
+    def _open(self) -> sqlite3.Connection:
+        if not self.path.is_file():
+            # Ensure schema exists even if opened before first write
+            sink = SqliteSink(self.path)
+            sink.close()
+        return _connect(self.path)
+
+    def get_latest_status(self) -> dict[str, Any] | None:
+        conn = self._open()
+        try:
+            row = conn.execute(
+                "SELECT * FROM power_samples ORDER BY ts DESC LIMIT 1"
+            ).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def get_top_talkers(
+        self,
+        *,
+        hours: float = 24.0,
+        category: str | None = None,
+        source: str = "auto",
+        now: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return top UIDs by TX/RX bytes over the requested lookback window.
+
+        Uses real-time `traffic_deltas` if available, or falls back to `netstats_buckets`
+        so the dashboard immediately shows 24h history even on the very first poll!
+        """
+        ref = time.time() if now is None else now
+        since = ref - (hours * 3600.0)
+        conn = self._open()
+        try:
+            use_deltas = source == "deltas"
+            if source == "auto":
+                cnt = conn.execute(
+                    "SELECT COUNT(*) FROM traffic_deltas WHERE ts >= ?", (since,)
+                ).fetchone()[0]
+                use_deltas = cnt > 0
+
+            if use_deltas:
+                params: list[Any] = [since]
+                cat_sql = ""
+                if category:
+                    cat_sql = "AND category = ?"
+                    params.append(category)
+                rows = conn.execute(
+                    f"""
+                    SELECT
+                        uid,
+                        primary_label,
+                        category,
+                        SUM(rx_bytes_delta) AS rx_bytes,
+                        SUM(tx_bytes_delta) AS tx_bytes,
+                        SUM(CASE WHEN is_standby_leak = 1 THEN tx_bytes_delta ELSE 0 END) AS standby_tx_bytes,
+                        SUM(CASE WHEN is_standby_leak = 1 THEN 1 ELSE 0 END) AS standby_leak_events
+                    FROM traffic_deltas
+                    WHERE ts >= ? {cat_sql}
+                    GROUP BY uid, primary_label, category
+                    ORDER BY tx_bytes DESC, rx_bytes DESC
+                    """,
+                    params,
+                ).fetchall()
+                return [dict(r) for r in rows]
+
+            # Fallback to Android's persisted 2-hour netstats buckets
+            max_bucket_row = conn.execute(
+                "SELECT MAX(bucket_start_epoch) AS m FROM netstats_buckets WHERE section = 'uid'"
+            ).fetchone()
+            max_epoch = max_bucket_row["m"] if max_bucket_row and max_bucket_row["m"] else 0
+            bucket_since = max(0, max_epoch - int(hours * 3600))
+            params = [bucket_since]
+            cat_sql = ""
+            if category:
+                cat_sql = "AND COALESCE(c.category, 'unknown') = ?"
+                params.append(category)
+            rows = conn.execute(
+                f"""
+                SELECT
+                    b.uid AS uid,
+                    COALESCE(c.primary_label, 'uid_' || b.uid) AS primary_label,
+                    COALESCE(c.category, 'unknown') AS category,
+                    SUM(b.rx_bytes) AS rx_bytes,
+                    SUM(b.tx_bytes) AS tx_bytes,
+                    0 AS standby_tx_bytes,
+                    0 AS standby_leak_events
+                FROM netstats_buckets b
+                LEFT JOIN uid_catalog c ON c.uid = b.uid
+                WHERE b.section = 'uid' AND b.bucket_start_epoch >= ? {cat_sql}
+                GROUP BY b.uid
+                ORDER BY tx_bytes DESC, rx_bytes DESC
+                """,
+                params,
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_standby_leaks(
+        self, *, hours: float = 24.0, now: float | None = None
+    ) -> list[dict[str, Any]]:
+        ref = time.time() if now is None else now
+        since = ref - (hours * 3600.0)
+        conn = self._open()
+        try:
+            rows = conn.execute(
+                """
+                SELECT
+                    uid,
+                    primary_label,
+                    category,
+                    SUM(tx_bytes_delta) AS standby_tx_bytes,
+                    SUM(rx_bytes_delta) AS standby_rx_bytes,
+                    COUNT(*) AS leak_events,
+                    MAX(ts) AS last_seen_ts
+                FROM traffic_deltas
+                WHERE is_standby_leak = 1 AND ts >= ?
+                GROUP BY uid, primary_label, category
+                ORDER BY standby_tx_bytes DESC
+                """,
+                (since,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_active_sockets(self, *, include_listen: bool = False) -> list[dict[str, Any]]:
+        conn = self._open()
+        try:
+            latest = conn.execute("SELECT MAX(ts) AS m FROM socket_observations").fetchone()
+            if not latest or latest["m"] is None:
+                return []
+            if include_listen:
+                rows = conn.execute(
+                    "SELECT * FROM socket_observations WHERE ts = ? ORDER BY scope, uid, remote_port",
+                    (latest["m"],),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM socket_observations
+                    WHERE ts = ? AND scope != 'listen'
+                    ORDER BY
+                        CASE scope
+                            WHEN 'dns_bypass' THEN 0
+                            WHEN 'wan_https' THEN 1
+                            WHEN 'wan_other' THEN 2
+                            WHEN 'lan' THEN 3
+                            ELSE 4
+                        END,
+                        uid, remote_port
+                    """,
+                    (latest["m"],),
+                ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_latest_audit(self) -> dict[str, Any] | None:
+        conn = self._open()
+        try:
+            row = conn.execute(
+                "SELECT ts, tv_host, report_json FROM privacy_audits ORDER BY ts DESC LIMIT 1"
+            ).fetchone()
+            if not row:
+                return None
+            return json.loads(row["report_json"])
+        finally:
+            conn.close()
+
+    def get_traffic_timeseries(
+        self, *, hours: float = 24.0, now: float | None = None
+    ) -> list[dict[str, Any]]:
+        """Return hourly aggregate XT buckets or live delta points for charting."""
+        conn = self._open()
+        try:
+            max_row = conn.execute(
+                "SELECT MAX(bucket_start_epoch) AS m FROM netstats_buckets WHERE section = 'xt'"
+            ).fetchone()
+            max_epoch = max_row["m"] if max_row and max_row["m"] else 0
+            since_epoch = max(0, max_epoch - int(hours * 3600))
+            rows = conn.execute(
+                """
+                SELECT
+                    bucket_start_epoch,
+                    SUM(rx_bytes) AS rx_bytes,
+                    SUM(tx_bytes) AS tx_bytes
+                FROM netstats_buckets
+                WHERE section = 'xt' AND bucket_start_epoch >= ?
+                GROUP BY bucket_start_epoch
+                ORDER BY bucket_start_epoch ASC
+                """,
+                (since_epoch,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_power_history(self, *, hours: float = 24.0, now: float | None = None) -> list[dict[str, Any]]:
+        ref = time.time() if now is None else now
+        since = ref - (hours * 3600.0)
+        conn = self._open()
+        try:
+            rows = conn.execute(
+                """
+                SELECT ts, adb_connected, wakefulness, active_package, poll_duration_ms
+                FROM power_samples
+                WHERE ts >= ?
+                ORDER BY ts ASC
+                """,
+                (since,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()

@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "hisense-spy"
+    static_configs:
+      - targets: ["hisense-spy:9108"]
+        labels:
+          device: "hisense-tv-65"

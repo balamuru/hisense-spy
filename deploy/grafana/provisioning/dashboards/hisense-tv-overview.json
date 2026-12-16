@@ -1,0 +1,117 @@
+{
+  "id": null,
+  "uid": "hisense-tv-privacy",
+  "title": "Hisense Smart Google TV — Passive Privacy & Standby Leaks",
+  "tags": ["hisense", "tv", "privacy", "adb"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "ADB Reachable",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "hisense_tv_up", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "TV Power State",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [
+        { "expr": "hisense_tv_wakefulness", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "ASLEEP", "color": "blue" }, "0.5": { "text": "DOZING", "color": "yellow" }, "1": { "text": "AWAKE", "color": "green" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Hardcoded DNS Bypass Sockets",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "sum(hisense_tv_dns_bypass_sockets) or vector(0)", "refId": "A" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Vendor Packages (Hisense/VIDAA/MTK)",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        { "expr": "hisense_tv_vendor_packages_total", "refId": "A" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Standby TX Leak Rate by Package (Bytes/s while TV Asleep)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        {
+          "expr": "rate(hisense_tv_standby_tx_bytes_total[5m])",
+          "legendFormat": "{{package_group}} [{{category}}]",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "Bps" } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Active WAN Sockets by Category",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        {
+          "expr": "sum by (category, scope) (hisense_tv_active_sockets{scope=~\"wan_.*|dns_bypass\"})",
+          "legendFormat": "{{category}} ({{scope}})",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "bargauge",
+      "title": "Top Talkers — 24h Window TX Bytes",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        {
+          "expr": "topk(10, hisense_tv_uid_window_tx_bytes)",
+          "legendFormat": "{{package_group}} [{{category}}]",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Privacy Audit Flags (Risk: 3=High, 2=Medium, 1=Info, 0=Low)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "targets": [
+        {
+          "expr": "hisense_tv_privacy_flag",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

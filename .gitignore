@@ -1,0 +1,50 @@
+# Local downloaded tools (e.g., standalone Android platform-tools / adb)
+.tools/
+
+# Secrets, environment configs, and persistent ADB RSA keys
+.env
+.env.*
+!.env.example
+adbkey
+adbkey.pub
+
+# Python environments, build artifacts, and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node (if any tooling is added later)
+node_modules/
+
+# Collected telemetry data, SQLite WAL files, and logs (may hold local network metadata)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.jsonl
+*.log
+*.tmp
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

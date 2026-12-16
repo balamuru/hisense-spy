@@ -1,0 +1,6 @@
+      package=com.netflix.ninja
+      state=PlaybackState {state=3, position=1200, buffered position=5000, speed=1.0, updated=3043575292, actions=1049468, custom actions=[], active item id=-1, error=null}
+      metadata: null
+      package=com.android.bluetooth
+      state=PlaybackState {state=7, position=0, buffered position=0, speed=0.0, updated=41460, actions=0, custom actions=[], active item id=-1, error=Bluetooth audio disconnected}
+      metadata: null

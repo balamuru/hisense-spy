@@ -1,0 +1,221 @@
+# hisense-spy
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
+Decoupled, strictly passive telemetry and privacy analyzer for **Hisense Smart Google TV** (Android TV / Google TV) over local LAN ADB.
+
+Built around a **zero-dependency Python core library** with pluggable sinks and adapters for **CLI**, **SQLite**, **Prometheus + Grafana**, and a **lightweight local Web Dashboard**, packaged as a multi-arch container for both `amd64` Linux and `arm64` **Raspberry Pi**.
+
+`hisense-spy` follows an **observe first, decide later** philosophy: inspect what vendor services, ACR/telemetry daemons, MediaTek/Google background services, and streaming apps are doing—especially while the TV is in standby—before changing any TV setting or disabling any package.
+
+---
+
+## Key Features
+
+- **Strictly Passive Read-Only Guardrail:** `AdbTransport` enforces an explicit read-only shell command allowlist and blocks mutating commands or shell chaining (`pm disable-user`, `settings put`, `input`, `reboot`, etc.).
+- **Mandatory PII Scrubbing at Ingest:** Deterministic redaction of emails, Google limited-account IDs, bearer tokens, and Wi-Fi credentials from `dumpsys jobscheduler` and settings before data reaches SQLite, Prometheus, JSONL, or the Web UI.
+- **Standby Leak Detection:** Correlates live per-UID TX/RX byte deltas with `dumpsys power` (`mWakefulness`) to highlight packages transmitting data while the TV is `Asleep` or `Dozing`.
+- **Android 12 Non-Root Socket Attribution:** Decodes `/proc/net/{tcp,tcp6,udp,udp6}` (IPv4 & IPv6) directly to map active WAN sockets and hardcoded DNS bypasses (e.g., `8.8.8.8:53`) to exact Linux UIDs and Android packages.
+- **Decoupled Core Library:** Zero Web or Prometheus dependencies in `src/hisense_spy/` — connect any combination of CLI, SQLite, Prometheus/Grafana, Web UI, JSONL, or custom Python sinks.
+- **Raspberry Pi Ready:** Single multi-arch `Dockerfile` (`python:3.12-slim` + native Debian `adb`) with persistent ADB RSA key mounting so TV authorization survives container rebuilds.
+
+---
+
+## Architecture
+
+```text
+Hisense Smart Google TV (LAN ADB :5555 + Cast :8008)
+        │  Read-only command allowlist (fast 15s / slow 300s)
+        ▼
+  Core Library (src/hisense_spy — Python stdlib only)
+    • Pure Parsers (netstats, /proc/net/*, power, packages, settings, jobs, appops)
+    • Mandatory PII Scrubber (deterministic email/token redaction)
+    • UID -> Package & Vendor Tagger (Hisense/VIDAA, MediaTek, Google, Streaming)
+    • Per-UID Byte Delta Engine & Standby Leak Detector
+    • CollectorEngine -> error-isolated TelemetrySink fan-out
+        │
+        ├──► SqliteSink + TelemetryRepository (WAL mode, rolling retention, dns_events hook)
+        │       └──► Basic Web Dashboard (FastAPI REST + SSE + responsive HTML/JS)
+        ├──► PrometheusSink (:9108 /metrics, bounded cardinality) ──► Prometheus + Grafana
+        ├──► JsonlSink (newline-delimited JSON event stream)
+        └──► CLI (`hisense-spy probe | audit | snapshot | daemon | web`)
+```
+
+---
+
+## Project Layout
+
+```text
+hisense-spy/
+├── pyproject.toml                  # Zero-dep core + optional [prometheus], [web], [all], [dev]
+├── .env.example                    # Configuration template
+├── Dockerfile                      # Multi-arch (linux/amd64 + linux/arm64) with Debian adb
+├── docker-compose.yml              # Default (lean collector+web) + `--profile grafana`
+├── src/hisense_spy/
+│   ├── config.py                   # CLI > OS env > .env > defaults loader
+│   ├── models.py                   # Typed frozen dataclasses
+│   ├── scrub.py                    # Deterministic PII scrubber
+│   ├── collector.py                # Tiered poller, backoff, sink fan-out
+│   ├── cli.py                      # `hisense-spy` CLI entrypoint
+│   ├── transport/                  # AdbTransport (read-only), CastDialClient, ReplayTransport
+│   ├── parsers/                    # Pure str -> Model parsers
+│   ├── analysis/                   # UID catalog, delta/standby tracker, rDNS, privacy audit
+│   ├── sinks/                      # TelemetrySink protocol, SqliteSink/Repository, JsonlSink
+│   └── adapters/
+│       ├── prometheus.py           # Optional Prometheus /metrics exporter
+│       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
+├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
+├── tests/                          # 62 offline pytest assertions + scrubbed TV fixtures
+├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules
+└── .agents/skills/hisense-tv-spy/  # Living project skill & empirical learnings log
+```
+
+---
+
+## Prerequisites: Enable ADB on Your Hisense Google TV
+
+1. Assign your TV a static IP (DHCP reservation) in your router.
+2. On the TV remote, open **Settings → System → About → Android TV OS build** and press **OK** 7 times until Developer Options unlock.
+3. Open **Settings → System → Developer options** and enable **USB debugging** (exposes LAN ADB on port `5555` on Hisense Google TVs).
+4. On first connection, select **"Always allow from this computer"** → **OK** on the TV screen.
+
+> **Tested Hardware Baseline:** Hisense `SmartTV 4K` (`lushan` / `his9603`, Android 12 / API 31, Linux `5.4.302`).
+
+---
+
+## Quick Start (Local Development with `uv`)
+
+### 1. Configure `.env`
+```bash
+cp .env.example .env
+# Set TV_HOST to your TV's LAN IP and adjust polling/adapter flags as needed
+```
+Configuration precedence: **CLI flags → OS environment variables → `.env` → defaults**.
+
+### 2. Install & Run
+```bash
+# Install core + Prometheus + Web + Dev test extras
+uv sync --extra all --extra dev
+
+# One-shot read-only probes
+uv run hisense-spy probe
+uv run hisense-spy audit
+uv run hisense-spy snapshot
+
+# Continuous collector + SQLite + Prometheus (:9108) + Web Dashboard (:8080)
+uv run hisense-spy daemon
+
+# Standalone read-only Web UI against an existing SQLite DB (no ADB needed)
+uv run hisense-spy web --sqlite ./data/telemetry.db --port 8080
+```
+
+- **Basic Web Dashboard:** `http://127.0.0.1:8080/`
+- **Prometheus Metrics:** `http://127.0.0.1:9108/metrics`
+
+### 3. Use the Core Library Directly (Zero Web/Grafana Dependencies)
+```python
+from hisense_spy import AdbTransport, CollectorEngine, SqliteSink, load_settings
+
+settings = load_settings()
+transport = AdbTransport(
+    settings.tv_host,
+    settings.tv_adb_port,
+    adb_binary=settings.resolved_adb_binary(),
+    keys_dir=settings.adb_keys_dir,
+)
+engine = CollectorEngine(transport, settings, sinks=[SqliteSink(settings.sqlite_path)])
+snapshot = engine.collect_once(include_slow=True)
+print(snapshot.power.wakefulness, len(snapshot.sockets))
+engine.close()
+```
+
+---
+
+## Configuration Reference (`.env`)
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `TV_HOST` / `TV_ADB_PORT` | `192.168.1.100` / `5555` | Target TV LAN address and ADB port (set your real IP in `.env`) |
+| `TV_MAC` | `00:00:00:00:00:00` | Optional local reference MAC address in `.env` (for DHCP/LAN rediscovery) |
+| `ADB_BINARY` | `auto` | Checks `HISENSE_SPY_ADB`, `./.tools/platform-tools/adb`, then system `PATH` |
+| `ADB_KEYS_DIR` | `./data/adb-keys` | Persistent directory for ADB RSA keys (`ANDROID_USER_HOME` / `ADB_VENDOR_KEYS`) |
+| `POLL_FAST_SEC` / `POLL_SLOW_SEC` | `15` / `300` | Tiered polling intervals (seconds) |
+| `ENABLE_RDNS` / `SCRUB_PII` | `true` / `true` | Cached parallel reverse DNS on WAN IPs; mandatory PII scrubbing |
+| `ENABLE_SQLITE` / `SQLITE_PATH` | `true` / `./data/telemetry.db` | WAL-mode SQLite persistence (`RETENTION_DAYS=30`) |
+| `ENABLE_PROMETHEUS` / `PROMETHEUS_PORT` | `true` / `9108` | Prometheus `/metrics` exporter |
+| `ENABLE_WEB` / `WEB_PORT` | `true` / `8080` | Basic FastAPI + HTML/JS dashboard |
+| `ENABLE_JSONL` / `JSONL_PATH` | `false` / `./data/events.jsonl` | Optional newline-delimited JSON event stream |
+
+---
+
+## Containerized & Raspberry Pi Deployment (`amd64` & `arm64`)
+
+The `Dockerfile` uses `python:3.12-slim` + native Debian `adb`, so the same image builds and runs on both x86_64 PCs and ARM64 Raspberry Pis (Pi 3/4/5).
+
+### 1. Persist ADB Keys (Avoid Re-Pairing on Rebuild or Pi Migration)
+Copy your already-authorized ADB keys into `./data/adb-keys/` before starting the container (or let the container create a persistent keypair there and approve the TV prompt once):
+```bash
+mkdir -p ./data/adb-keys
+cp ~/.android/adbkey ~/.android/adbkey.pub ./data/adb-keys/
+```
+
+### 2. Lean Collector + Web UI + `/metrics` (Ideal for Raspberry Pi)
+```bash
+docker compose up -d --build
+```
+- **Web UI:** `http://<host-ip>:8080/`
+- **Prometheus `/metrics`:** `http://<host-ip>:9108/metrics`
+
+### 3. Full Observability Stack (+ Prometheus & Provisioned Grafana)
+```bash
+docker compose --profile grafana up -d --build
+```
+- **Grafana:** `http://<host-ip>:3000/` (default `admin` / `hisense-spy`, configurable via `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` in `.env`)
+- **Pre-provisioned Dashboard:** *Hisense TV → Hisense Smart Google TV — Passive Privacy & Standby Leaks*
+
+---
+
+## Verified Passive Telemetry Sources (Android 12 / Non-Root)
+
+| Telemetry Stream | Verified Command | Notes |
+| :--- | :--- | :--- |
+| **UID → Package Map** | `pm list packages -U` | Preserves shared UIDs (`1000`, `10047`, `10058`). |
+| **Per-UID Bytes (CSV)** | `dumpsys netstats detail --checkin` | ~80 ms; `xt` (1h) + `uid` (2h) + `tag` buckets. *(Plain `--checkin` without `detail` omits `uid`.)* |
+| **Live Sockets + UID** | `cat /proc/net/{tcp,tcp6,udp,udp6}` | Readable without root with exact decimal UIDs (unlike SELinux-restricted `ss -tupn` / `netstat -tupn`). |
+| **Power / Standby** | `dumpsys power` | `mWakefulness` (`Awake` / `Asleep` / `Dozing`). |
+| **Foreground / Services** | `dumpsys activity top` / `services` | Active foreground app and running vendor/Google services. |
+| **Scheduled Jobs** | `dumpsys jobscheduler` | Parsed through mandatory PII scrubber. |
+| **AppOps Usage Grants** | `cmd appops query-op --user 0 GET_USAGE_STATS allow` | Lists packages holding `GET_USAGE_STATS`. |
+| **DNS & Wi-Fi** | `dumpsys connectivity` | Detects external public DNS resolvers alongside the local router. |
+| **Privacy / TV Flags** | `settings list global/secure/system` | Inspects `acr_service_enable`, `location_mode`, `private_dns_mode`, `upload_apk_enable`, etc. |
+
+---
+
+## Testing
+
+All 62 automated tests (parsers, PII scrubbing, read-only guardrails, delta/standby math, core dependency isolation, SQLite repo, Prometheus cardinality, FastAPI REST/SSE, and Docker Compose validation) run completely offline using scrubbed fixtures in `tests/fixtures/`:
+
+```bash
+uv run pytest -v
+```
+
+---
+
+## Roadmap (Phase 5 — Future)
+
+- **Domain-Level DNS Correlation:** Plug a local DNS forwarder / AdGuard Home query log source into the existing `dns_events` SQLite table to join raw WAN IPs with exact domain names (`vidaahub.com`, `samba.tv`, etc.).
+- **Additional Sinks / Integrations:** Optional MCP server adapter and Webhook/MQTT standby-leak alerting sink.
+
+---
+
+## Agent Skill & Recursive Self-Improvement
+
+- **Workspace Rules:** [AGENTS.md](AGENTS.md) — Passive-first safety invariant, PII hygiene, and mandatory self-improvement updates.
+- **TV Skill:** [.agents/skills/hisense-tv-spy/SKILL.md](.agents/skills/hisense-tv-spy/SKILL.md) — Connection runbooks, verified commands, and vendor package catalog.
+- **Empirical Learnings Log:** [.agents/skills/hisense-tv-spy/references/learnings.md](.agents/skills/hisense-tv-spy/references/learnings.md) — Dated log of live TV findings and parser takeaways.
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

@@ -1,0 +1,5 @@
+acr_service_enable=1
+acr_support=false
+multi_cb=0
+package_verifier_user_consent=1
+upload_apk_enable=1

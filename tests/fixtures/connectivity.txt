@@ -1,0 +1,1 @@
+  NetworkAgentInfo{network{101} lp{{InterfaceName: wlan0 LinkAddresses: [ fe80::1/64,192.168.1.120/24 ] DnsAddresses: [ /192.168.1.1,/2001:4860:4860::8888 ] Domains: local }} nc{[ TransportInfo: <SSID: "TEST_NET", RSSI: -35, Link speed: 866Mbps> ]}}
