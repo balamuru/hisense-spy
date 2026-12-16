@@ -52,6 +52,7 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
     assert 'id="vital-disk-chart"' in r_idx.text
     assert 'id="vital-net-chart"' in r_idx.text
     assert 'id="tbl-debloat"' in r_idx.text
+    assert 'id="tbl-apps"' in r_idx.text
     assert 'command="--sort"' in r_idx.text
     assert 'role="status"' in r_idx.text
 
@@ -88,6 +89,7 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
 
     debloat = client.get("/api/debloat").json()
     assert debloat["actions_enabled"] is False
+    assert "apps" in debloat
     assert debloat["summary"]["actionable"] > 0
     assert any(i["action"] == "disable" for i in debloat["items"])
     assert any(i["action"] == "enable" for i in debloat["items"])

@@ -883,6 +883,17 @@ table.table-sockets td:nth-child(3) {
   color: var(--warn);
 }
 
+.btn-action-danger {
+  background: transparent;
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.btn-action-danger:hover:not(:disabled) {
+  background: var(--danger);
+  color: #ffffff;
+}
+
 .btn-action:disabled {
   opacity: 0.55;
   cursor: wait;
@@ -929,6 +940,7 @@ table.table-sockets td:nth-child(3) {
   table.table-dns     { --l2: "Category"; --l3: "Queries"; --l4: "Resolved IPs"; --l5: "Status"; }
   table.table-audit   { --l2: "Risk"; --l3: "Value"; --l4: "Note"; }
   table.table-debloat { --l2: "Optimization"; --l3: "Why & Evidence"; --l4: "ADB Command"; --l5: "Control"; }
+  table.table-apps    { --l2: "Type"; --l3: "RAM"; --l4: "Last Used"; --l5: "Launches"; --l6: "Action"; }
 
   table.data-table td:nth-child(2)::before { content: var(--l2) ": "; }
   table.data-table td:nth-child(3)::before { content: var(--l3) ": "; }

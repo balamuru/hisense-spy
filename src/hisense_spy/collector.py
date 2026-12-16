@@ -33,12 +33,14 @@ from hisense_spy.parsers import (
     parse_connectivity,
     parse_jobscheduler,
     parse_media_sessions,
+    parse_meminfo_by_package,
     parse_netstats_checkin,
     parse_package_names,
     parse_packages,
     parse_power,
     parse_proc_net,
     parse_settings,
+    parse_usagestats_by_package,
 )
 from hisense_spy.sinks.base import TelemetrySink
 from hisense_spy.transport.base import Transport, TransportError
@@ -209,14 +211,21 @@ class CollectorEngine:
         self.catalog.update(installed_pkgs)
         installed_names = {p.name for p in installed_pkgs}
 
-        # Read-only package state & AppOps probes for live Debloat & Tune LED status
+        # Read-only package state, RAM & last-used probes for Debloat & Tune
         disabled_pkgs: list[str] = []
         uninstalled_pkgs: list[str] = []
         bg_restricted_pkgs: list[str] = []
+        user_pkgs: list[str] = []
+        meminfo_by_pkg: dict[str, int] = {}
+        usagestats_by_pkg: dict[str, dict[str, object]] = {}
         try:
             disabled_pkgs = parse_package_names(self.transport.shell("pm list packages -d"))
         except TransportError:
             disabled_pkgs = []
+        try:
+            user_pkgs = parse_package_names(self.transport.shell("pm list packages -3"))
+        except TransportError:
+            user_pkgs = []
         try:
             all_uninstalled_inc = parse_package_names(self.transport.shell("pm list packages -u"))
             if all_uninstalled_inc:
@@ -229,6 +238,16 @@ class CollectorEngine:
             )
         except TransportError:
             bg_restricted_pkgs = []
+        try:
+            meminfo_by_pkg = parse_meminfo_by_package(self.transport.shell("dumpsys meminfo"))
+        except TransportError:
+            meminfo_by_pkg = {}
+        try:
+            usagestats_by_pkg = parse_usagestats_by_package(
+                self.transport.shell("dumpsys usagestats")
+            )
+        except TransportError:
+            usagestats_by_pkg = {}
 
         global_s = parse_settings(
             self.transport.shell("settings list global"), scrub=self.settings.scrub_pii
@@ -267,6 +286,9 @@ class CollectorEngine:
             disabled_packages=disabled_pkgs,
             uninstalled_packages=uninstalled_pkgs,
             bg_restricted_packages=bg_restricted_pkgs,
+            user_packages=user_pkgs,
+            meminfo_by_pkg=meminfo_by_pkg,
+            usagestats_by_pkg=usagestats_by_pkg,
         )
         self._last_slow_ts = ts
         return report

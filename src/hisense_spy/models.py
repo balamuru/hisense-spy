@@ -183,6 +183,22 @@ class PrivacyFlag:
 
 
 @dataclass(frozen=True)
+class AppInventoryEntry:
+    """Installed/running TV app with RAM footprint and last-used telemetry."""
+
+    package: str
+    uid: int
+    category: UidCategory = "unknown"
+    is_user_app: bool = False
+    ram_kb: int = 0
+    last_used_ts: float = 0.0
+    last_used_str: str = ""
+    launch_count: int = 0
+    total_time_used: str = "00:00"
+    disabled: bool = False
+
+
+@dataclass(frozen=True)
 class PrivacyAuditReport:
     timestamp: float
     tv_host: str
@@ -198,6 +214,7 @@ class PrivacyAuditReport:
     disabled_packages: tuple[str, ...] = ()
     uninstalled_packages: tuple[str, ...] = ()
     bg_restricted_packages: tuple[str, ...] = ()
+    app_inventory: tuple[AppInventoryEntry, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

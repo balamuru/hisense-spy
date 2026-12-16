@@ -145,3 +145,84 @@ def test_action_resolver_and_allowlist_security() -> None:
     ):
         with pytest.raises(ActionNotAllowedError):
             validate_action_command(bad_cmd)
+
+
+def test_meminfo_usagestats_parsers_and_userapp_uninstall_guard() -> None:
+    from hisense_spy.parsers.apps import parse_meminfo_by_package, parse_usagestats_by_package
+
+    mem_raw = """\
+Total RSS by process:
+    217,948K: com.tubitv (pid 8774)
+    142,600K: com.google.android.apps.tv.launcherx (pid 16092 / activities)
+     83,152K: com.google.android.apps.tv.launcherx:coreservices (pid 30761)
+Total PSS by process:
+    150,000K: com.tubitv (pid 8774)
+     90,000K: com.google.android.apps.tv.launcherx (pid 16092 / activities)
+     40,000K: com.google.android.apps.tv.launcherx:coreservices (pid 30761)
+Total PSS by OOM adjustment:
+"""
+    mem = parse_meminfo_by_package(mem_raw)
+    assert mem["com.tubitv"] == 150000
+    assert mem["com.google.android.apps.tv.launcherx"] == 130000  # 90k + 40k aggregated
+
+    usage_raw = """\
+      package=com.tubitv totalTimeUsed="00:00" lastTimeUsed="1969-12-31 18:00:00" appLaunchCount=0
+      package=tv.willow totalTimeUsed="12:30" lastTimeUsed="2026-12-15 20:00:00" appLaunchCount=3
+      package=tv.willow totalTimeUsed="14:00" lastTimeUsed="2026-12-16 09:36:14" appLaunchCount=5
+"""
+    usage = parse_usagestats_by_package(usage_raw)
+    assert usage["com.tubitv"]["last_used_ts"] == 0.0
+    assert usage["com.tubitv"]["last_used_str"] == ""
+    assert usage["tv.willow"]["launch_count"] == 5
+    assert usage["tv.willow"]["last_used_str"] == "2026-12-16 09:36:14"
+    assert usage["tv.willow"]["last_used_ts"] > 0
+
+    audit = {
+        "app_inventory": [
+            {
+                "package": "com.tubitv",
+                "uid": 10099,
+                "category": "streaming_app",
+                "is_user_app": True,
+                "ram_kb": 150000,
+                "last_used_ts": 0.0,
+                "last_used_str": "",
+                "launch_count": 0,
+                "total_time_used": "00:00",
+                "disabled": False,
+            },
+            {
+                "package": "com.google.android.gms",
+                "uid": 10058,
+                "category": "google_tv",
+                "is_user_app": False,
+                "ram_kb": 169000,
+                "last_used_ts": 0.0,
+                "last_used_str": "",
+                "launch_count": 0,
+                "total_time_used": "00:00",
+                "disabled": False,
+            },
+        ]
+    }
+    assert resolve_debloat_action_commands("userapp:com.tubitv", "apply", audit=audit) == [
+        "pm uninstall --user 0 com.tubitv"
+    ]
+    # Non-user / system packages must be rejected by userapp: guard
+    with pytest.raises(ValueError):
+        resolve_debloat_action_commands("userapp:com.google.android.gms", "apply", audit=audit)
+    with pytest.raises(ValueError):
+        resolve_debloat_action_commands("userapp:com.not.a.userapp", "apply", audit=audit)
+
+    plan = evaluate_debloat_plan(
+        installed_packages=[],
+        talkers=[],
+        standby_leaks=[],
+        audit=audit,
+        tv_host="192.168.1.120",
+        actions_enabled=True,
+    )
+    apps_by_pkg = {a["package"]: a for a in plan["apps"]}
+    assert apps_by_pkg["com.tubitv"]["uninstallable"] is True
+    assert apps_by_pkg["com.google.android.gms"]["uninstallable"] is False
+    assert apps_by_pkg["com.google.android.gms"]["protected"] is True

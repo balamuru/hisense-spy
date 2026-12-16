@@ -256,6 +256,78 @@ function copyTextFallback(text) {
   return Promise.resolve();
 }
 
+function fmtLastUsed(ts, rawStr) {
+  const num = Number(ts || 0);
+  if (!num || num <= 0) return "Never";
+  const ageSec = Math.max(0, Date.now() / 1000 - num);
+  if (ageSec < 3600) return `${Math.max(1, Math.round(ageSec / 60))}m ago`;
+  if (ageSec < 86400) return `${Math.round(ageSec / 3600)}h ago`;
+  const days = Math.round(ageSec / 86400);
+  return `${days}d ago`;
+}
+
+function renderAppsTable(debloatData) {
+  const tbody = document.getElementById("tbody-apps");
+  const metaEl = document.getElementById("apps-meta");
+  if (!tbody || !debloatData) return;
+
+  const allApps = debloatData.apps || [];
+  const scope = document.getElementById("apps-scope-filter")?.value || "user";
+  const userApps = allApps.filter((a) => a.is_user_app);
+  const neverUsed = userApps.filter((a) => !a.last_used_ts || a.last_used_ts <= 0).length;
+  const userRamKb = userApps.reduce((acc, a) => acc + Number(a.ram_kb || 0), 0);
+
+  if (metaEl) {
+    metaEl.textContent = allApps.length
+      ? `${userApps.length} user apps (${fmtKbAsMbOrGb(userRamKb)} active RAM, ${neverUsed} never used) · ${allApps.length} total tracked`
+      : "Waiting for slow audit (dumpsys meminfo + usagestats)…";
+  }
+
+  const filtered = scope === "user" ? userApps : allApps;
+  if (!filtered.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="muted">No apps recorded in this scope yet (populated on slow audit).</td></tr>';
+    return;
+  }
+
+  const actionsEnabled = Boolean(debloatData.actions_enabled);
+
+  tbody.innerHTML = filtered
+    .map((a) => {
+      const ramKb = Number(a.ram_kb || 0);
+      const ramLabel = ramKb > 0 ? fmtKbAsMbOrGb(ramKb) : "0 B (idle)";
+      const lastLabel = fmtLastUsed(a.last_used_ts, a.last_used_str);
+      const lastTitle = a.last_used_str ? `Last used: ${a.last_used_str}` : "Never launched in usage history";
+      const typeHtml = a.is_user_app
+        ? '<span class="badge badge-safe">User App</span>'
+        : `<span class="badge badge-muted">${escapeHtml(a.category)}</span>`;
+
+      let actionHtml = '<span class="badge badge-muted">System</span>';
+      if (a.protected) {
+        actionHtml = '<span class="badge badge-protected">Keep</span>';
+      } else if (a.uninstallable) {
+        if (actionsEnabled) {
+          actionHtml = `<button type="button" class="btn-action btn-action-danger" data-rec-id="${escapeHtml(a.rec_id)}" data-mode="apply" data-safety="uninstall" data-title="${escapeHtml(a.package)}">Uninstall</button>`;
+        } else {
+          actionHtml = `<div class="cmd-actions"><button type="button" class="btn-copy" data-cmd="${escapeHtml(a.command)}">Copy cmd</button><span class="badge badge-muted" title="Set ENABLE_TV_ACTIONS=true in .env to uninstall directly">Read-only</span></div>`;
+        }
+      }
+
+      return `<tr>
+        <th data-value="${escapeHtml(a.package)}">
+          <span class="mono">${escapeHtml(a.package)}</span>
+          ${a.uid >= 0 ? `<span class="muted mono">(${a.uid})</span>` : ""}
+        </th>
+        <td data-value="${a.is_user_app ? "user" : escapeHtml(a.category)}">${typeHtml}</td>
+        <td class="mono" data-value="${ramKb}">${escapeHtml(ramLabel)}</td>
+        <td class="mono" data-value="${Number(a.last_used_ts || 0)}" title="${escapeHtml(lastTitle)}">${escapeHtml(lastLabel)}</td>
+        <td class="mono" data-value="${Number(a.launch_count || 0)}">${a.launch_count}${a.total_time_used && a.total_time_used !== "00:00" ? ` <span class="muted">(${escapeHtml(a.total_time_used)})</span>` : ""}</td>
+        <td>${actionHtml}</td>
+      </tr>`;
+    })
+    .join("");
+  reapplyActiveSort("tbl-apps");
+}
+
 function showDebloatFeedback(message, isError = false) {
   const el = document.getElementById("debloat-feedback");
   if (!el) return;
@@ -394,11 +466,12 @@ async function runDebloatAction(btn) {
   const title = btn.dataset.title || recId;
   if (!recId || !mode) return;
 
-  if (mode === "apply" && safety === "caution") {
-    const ok = window.confirm(
-      `Caution: "${title}" has feature trade-offs (reversible via Undo).\n\nApply this change on your TV now?`
-    );
-    if (!ok) return;
+  if (mode === "apply" && (safety === "caution" || safety === "uninstall")) {
+    const promptMsg =
+      safety === "uninstall"
+        ? `Uninstall "${title}" from your TV now?\n\n(You can reinstall user apps anytime from Google Play Store.)`
+        : `Caution: "${title}" has feature trade-offs (reversible via Undo).\n\nApply this change on your TV now?`;
+    if (!window.confirm(promptMsg)) return;
   }
 
   const hours = Number(document.getElementById("window-select")?.value || 24);
@@ -423,6 +496,7 @@ async function runDebloatAction(btn) {
     if (data.plan) {
       lastDebloatData = data.plan;
       renderDebloatTable(data.plan);
+      renderAppsTable(data.plan);
     }
     showDebloatFeedback(`${mode === "apply" ? "Applied" : "Reverted"} "${title}" on TV — live LED status verified.`);
     refreshAll().catch(console.error);
@@ -906,9 +980,10 @@ async function refreshAll() {
     reapplyActiveSort("tbl-audit");
   }
 
-  // Debloat & Tune (read-only advisor)
+  // Debloat & Tune (controls + installed apps RAM / last-used inventory)
   lastDebloatData = debloatData;
   renderDebloatTable(debloatData);
+  renderAppsTable(debloatData);
 }
 
 function connectStream() {
@@ -952,6 +1027,29 @@ document.getElementById("debloat-safety-filter").addEventListener("change", () =
 });
 document.getElementById("debloat-status-filter").addEventListener("change", () => {
   if (lastDebloatData) renderDebloatTable(lastDebloatData);
+});
+document.getElementById("apps-scope-filter").addEventListener("change", () => {
+  if (lastDebloatData) renderAppsTable(lastDebloatData);
+});
+document.getElementById("tbody-apps").addEventListener("click", (ev) => {
+  const actionBtn = ev.target.closest("button.btn-action");
+  if (actionBtn) {
+    runDebloatAction(actionBtn);
+    return;
+  }
+  const btn = ev.target.closest("button.btn-copy");
+  if (!btn) return;
+  const cmd = btn.dataset.cmd || "";
+  if (!cmd) return;
+  copyTextFallback(cmd)
+    .then(() => {
+      const prev = btn.textContent;
+      btn.textContent = "Copied";
+      setTimeout(() => {
+        btn.textContent = prev;
+      }, 1400);
+    })
+    .catch(console.error);
 });
 document.getElementById("tbody-debloat").addEventListener("click", (ev) => {
   const actionBtn = ev.target.closest("button.btn-action");

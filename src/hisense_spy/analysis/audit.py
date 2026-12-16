@@ -7,6 +7,7 @@ import ipaddress
 from hisense_spy.analysis.catalog import UidCatalog, classify_package
 from hisense_spy.analysis.endpoints import is_public_ip
 from hisense_spy.models import (
+    AppInventoryEntry,
     ConnectivityInfo,
     DeviceInfo,
     PrivacyAuditReport,
@@ -150,6 +151,9 @@ def build_privacy_audit(
     disabled_packages: list[str] | None = None,
     uninstalled_packages: list[str] | None = None,
     bg_restricted_packages: list[str] | None = None,
+    user_packages: list[str] | None = None,
+    meminfo_by_pkg: dict[str, int] | None = None,
+    usagestats_by_pkg: dict[str, dict[str, object]] | None = None,
 ) -> PrivacyAuditReport:
     """Assemble a complete, PII-free passive PrivacyAuditReport."""
     flags = _evaluate_flags(global_settings, secure_settings, system_settings)
@@ -222,6 +226,52 @@ def build_privacy_audit(
         for j in jobs
     )
 
+    user_set = set(user_packages or ())
+    disabled_set = set(disabled_packages or ())
+    mem_map = meminfo_by_pkg or {}
+    usage_map = usagestats_by_pkg or {}
+    app_inv: list[AppInventoryEntry] = []
+    seen_inv: set[str] = set()
+    for p in all_pkgs:
+        ram_kb = int(mem_map.get(p.name, 0))
+        is_user = p.name in user_set
+        if not is_user and ram_kb <= 0:
+            continue
+        seen_inv.add(p.name)
+        u = usage_map.get(p.name) or {}
+        app_inv.append(
+            AppInventoryEntry(
+                package=p.name,
+                uid=p.uid,
+                category=p.category,
+                is_user_app=is_user,
+                ram_kb=ram_kb,
+                last_used_ts=float(u.get("last_used_ts") or 0.0),
+                last_used_str=str(u.get("last_used_str") or ""),
+                launch_count=int(u.get("launch_count") or 0),
+                total_time_used=str(u.get("total_time_used") or "00:00"),
+                disabled=p.name in disabled_set,
+            )
+        )
+    # Include any user-installed package that wasn't in `all_pkgs`
+    for pkg_name in sorted(user_set - seen_inv):
+        u = usage_map.get(pkg_name) or {}
+        app_inv.append(
+            AppInventoryEntry(
+                package=pkg_name,
+                uid=-1,
+                category=classify_package(pkg_name),
+                is_user_app=True,
+                ram_kb=int(mem_map.get(pkg_name, 0)),
+                last_used_ts=float(u.get("last_used_ts") or 0.0),
+                last_used_str=str(u.get("last_used_str") or ""),
+                launch_count=int(u.get("launch_count") or 0),
+                total_time_used=str(u.get("total_time_used") or "00:00"),
+                disabled=pkg_name in disabled_set,
+            )
+        )
+    app_inv.sort(key=lambda e: (-e.ram_kb, 0 if e.is_user_app else 1, e.package))
+
     return PrivacyAuditReport(
         timestamp=timestamp,
         tv_host=tv_host,
@@ -234,7 +284,8 @@ def build_privacy_audit(
         running_vendor_services=tuple(enriched_services),
         scheduled_jobs=enriched_jobs,
         total_packages=len(all_pkgs),
-        disabled_packages=tuple(sorted(set(disabled_packages or ()))),
+        disabled_packages=tuple(sorted(disabled_set)),
         uninstalled_packages=tuple(sorted(set(uninstalled_packages or ()))),
         bg_restricted_packages=tuple(sorted(set(bg_restricted_packages or ()))),
+        app_inventory=tuple(app_inv),
     )

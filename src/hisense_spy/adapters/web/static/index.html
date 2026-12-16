@@ -422,6 +422,42 @@
                 </table>
               </div>
             </section>
+
+            <section class="panel" aria-labelledby="apps-heading">
+              <div class="panel-header">
+                <div>
+                  <h2 id="apps-heading">Installed Apps — RAM &amp; Last Used</h2>
+                  <p class="hint" id="apps-meta">Sort by RAM or Last Used (Never / Oldest first) to spot unused apps to uninstall.</p>
+                </div>
+                <div class="trend-controls">
+                  <label class="filter-label">
+                    Scope
+                    <select id="apps-scope-filter" aria-label="Filter installed apps by type">
+                      <option value="user" selected>User-Installed Apps (-3)</option>
+                      <option value="all">All (User + Running System)</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="apps-heading" class="table-wrapper">
+                <table id="tbl-apps" class="data-table sortable-table table-apps">
+                  <caption class="sr-only">Installed and running TV apps with RAM usage, last-used timestamp, and uninstall control</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-apps" command="--sort" aria-description="Sortable">Package / UID<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-apps" command="--sort" aria-description="Sortable">Type<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-apps" command="--sort" aria-description="Sortable">RAM<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-apps" command="--sort" aria-description="Sortable">Last Used<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-apps" command="--sort" aria-description="Sortable">Launches<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-apps">
+                    <tr><td colspan="6" class="muted">Loading app inventory…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </div>
         </div>
       </div>

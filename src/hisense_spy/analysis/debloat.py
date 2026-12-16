@@ -364,6 +364,25 @@ def resolve_debloat_action_commands(
         op_val = "ignore" if mode == "apply" else "allow"
         return [f"cmd appops set {pkg} RUN_IN_BACKGROUND {op_val}"]
 
+    if rec_id.startswith("userapp:"):
+        pkg = rec_id[len("userapp:") :]
+        if not pkg or "." not in pkg or not _SAFE_PKG_RE.match(pkg):
+            raise ValueError(f"Invalid package name for userapp action: {pkg!r}")
+        if pkg in _PACKAGE_RULES_BY_NAME and _PACKAGE_RULES_BY_NAME[pkg].action == "keep":
+            raise ValueError(f"Protected package cannot be uninstalled: {pkg}")
+        user_apps = {
+            str(e.get("package") or "")
+            for e in (audit or {}).get("app_inventory", [])
+            if e.get("is_user_app")
+        }
+        if mode == "apply" and pkg not in user_apps:
+            raise ValueError(f"Package is not verified as a removable user-installed (-3) app: {pkg}")
+        return (
+            [f"pm uninstall --user 0 {pkg}"]
+            if mode == "apply"
+            else [f"cmd package install-existing {pkg}"]
+        )
+
     if rec_id == "setting:acr_service_enable":
         acr_flag = flags_by_key.get("acr_service_enable")
         ns = str((acr_flag or {}).get("namespace") or "global")
@@ -862,6 +881,35 @@ def evaluate_debloat_plan(
         else "Read-only mode: set ENABLE_TV_ACTIONS=true in .env to unlock one-click Apply/Undo buttons (or copy commands to run manually)."
     )
 
+    # Build installed/running App Inventory (RAM & Last Used) for the Apps panel
+    app_rows: list[dict[str, Any]] = []
+    for entry in (audit or {}).get("app_inventory", []):
+        pkg = str(entry.get("package") or "").strip()
+        if not pkg:
+            continue
+        is_user = bool(entry.get("is_user_app"))
+        rule = _PACKAGE_RULES_BY_NAME.get(pkg)
+        is_protected = rule is not None and rule.action == "keep"
+        uninstallable = is_user and not is_protected
+        app_rows.append(
+            {
+                "package": pkg,
+                "uid": int(entry.get("uid", -1)),
+                "category": str(entry.get("category") or "unknown"),
+                "is_user_app": is_user,
+                "ram_kb": int(entry.get("ram_kb") or 0),
+                "last_used_ts": float(entry.get("last_used_ts") or 0.0),
+                "last_used_str": str(entry.get("last_used_str") or ""),
+                "launch_count": int(entry.get("launch_count") or 0),
+                "total_time_used": str(entry.get("total_time_used") or "00:00"),
+                "disabled": bool(entry.get("disabled")),
+                "protected": is_protected,
+                "uninstallable": uninstallable,
+                "rec_id": f"userapp:{pkg}" if uninstallable else (f"pkg:{pkg}" if rule and rule.action in ("disable", "uninstall") else ""),
+                "command": f"{adb} pm uninstall --user 0 {pkg}" if uninstallable else "",
+            }
+        )
+
     return {
         "tv_host": tv_host or "",
         "actions_enabled": actions_enabled,
@@ -869,4 +917,5 @@ def evaluate_debloat_plan(
         "disclaimer": disclaimer,
         "summary": summary,
         "items": [r.to_dict() for r in recs],
+        "apps": app_rows,
     }
