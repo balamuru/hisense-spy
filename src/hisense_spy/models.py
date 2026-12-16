@@ -195,9 +195,37 @@ class PrivacyAuditReport:
     running_vendor_services: tuple[ServiceRecord, ...] = ()
     scheduled_jobs: tuple[ScheduledJob, ...] = ()
     total_packages: int = 0
+    disabled_packages: tuple[str, ...] = ()
+    uninstalled_packages: tuple[str, ...] = ()
+    bg_restricted_packages: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class SystemVitals:
+    """Point-in-time Hisense TV hardware metrics (CPU, RAM, /data disk, net throughput)."""
+
+    cpu_percent: float | None = None
+    iowait_percent: float | None = None
+    cpu_cores: int = 0
+    load_1m: float = 0.0
+    load_5m: float = 0.0
+    load_15m: float = 0.0
+    mem_total_kb: int = 0
+    mem_available_kb: int = 0
+    mem_used_kb: int = 0
+    mem_used_percent: float = 0.0
+    swap_total_kb: int = 0
+    swap_used_kb: int = 0
+    disk_total_kb: int = 0
+    disk_used_kb: int = 0
+    disk_avail_kb: int = 0
+    disk_used_percent: float = 0.0
+    net_iface: str = ""
+    net_rx_bps: float = 0.0
+    net_tx_bps: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -217,6 +245,7 @@ class TelemetrySnapshot:
     traffic_deltas: tuple[TrafficDelta, ...] = ()
     sockets: tuple[SocketFlow, ...] = ()
     audit: PrivacyAuditReport | None = None
+    vitals: SystemVitals | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

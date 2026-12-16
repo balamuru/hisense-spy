@@ -224,6 +224,7 @@ No `.env` file is required — all settings have defaults (see [.env.example](.e
 | `ENABLE_SQLITE` / `SQLITE_PATH` | `true` / `./data/telemetry.db` | WAL-mode SQLite persistence (`RETENTION_DAYS=30`, `ROLLUP_RETENTION_DAYS=90`) |
 | `ENABLE_PROMETHEUS` / `PROMETHEUS_PORT` | `true` / `9108` | Prometheus `/metrics` exporter |
 | `ENABLE_WEB` / `WEB_PORT` | `true` / `8555` | FastAPI + responsive HTML/JS dashboard & `/api/report` |
+| `ENABLE_TV_ACTIONS` / `TV_ACTIONS_PIN` | `false` / *(empty)* | Opt-in Apply/Undo buttons in **Debloat & Tune** tab (strictly allowlisted reversible ADB actions; optional session PIN) |
 | `ENABLE_DNS_PROXY` / `DNS_PORT` | `false` / `5353` | Optional passive UDP DNS forwarder (`DNS_UPSTREAM=1.1.1.1:53`; use port `53` on Pi/Docker) |
 | `ENABLE_JSONL` / `JSONL_PATH` | `false` / `./data/events.jsonl` | Optional newline-delimited JSON event stream |
 | `HISENSE_SPY_IMAGE` / `IMAGE_TAG` | `vinaybalamuru/hisense-spy` / `latest` | Docker Hub image pulled by `docker-compose.yml` |

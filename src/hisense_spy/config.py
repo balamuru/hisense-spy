@@ -134,6 +134,8 @@ class Settings:
     enable_web: bool = True
     web_host: str = "0.0.0.0"
     web_port: int = 8555
+    enable_tv_actions: bool = False
+    tv_actions_pin: str = ""
 
     enable_dns_proxy: bool = False
     dns_host: str = "0.0.0.0"
@@ -229,6 +231,11 @@ def load_settings(
         enable_web=_as_bool(get_raw("ENABLE_WEB", defaults.enable_web), defaults.enable_web),
         web_host=str(get_raw("WEB_HOST", defaults.web_host)),
         web_port=_as_int(get_raw("WEB_PORT", defaults.web_port), defaults.web_port),
+        enable_tv_actions=_as_bool(
+            get_raw("ENABLE_TV_ACTIONS", defaults.enable_tv_actions),
+            defaults.enable_tv_actions,
+        ),
+        tv_actions_pin=str(get_raw("TV_ACTIONS_PIN", defaults.tv_actions_pin)),
         enable_dns_proxy=_as_bool(
             get_raw("ENABLE_DNS_PROXY", defaults.enable_dns_proxy), defaults.enable_dns_proxy
         ),

@@ -133,6 +133,36 @@ class PrometheusSink:
             ["alert_id", "severity", "category"],
             registry=self.registry,
         )
+        self.cpu_percent = Gauge(
+            "hisense_tv_cpu_percent",
+            "Hisense TV aggregate CPU utilization percentage",
+            registry=self.registry,
+        )
+        self.memory_used_percent = Gauge(
+            "hisense_tv_memory_used_percent",
+            "Hisense TV RAM utilization percentage",
+            registry=self.registry,
+        )
+        self.memory_available_bytes = Gauge(
+            "hisense_tv_memory_available_bytes",
+            "Hisense TV MemAvailable bytes",
+            registry=self.registry,
+        )
+        self.disk_used_percent = Gauge(
+            "hisense_tv_disk_used_percent",
+            "Hisense TV /data storage utilization percentage",
+            registry=self.registry,
+        )
+        self.net_rx_bps = Gauge(
+            "hisense_tv_net_rx_bytes_per_sec",
+            "Hisense TV primary network interface receive throughput (bytes/sec)",
+            registry=self.registry,
+        )
+        self.net_tx_bps = Gauge(
+            "hisense_tv_net_tx_bytes_per_sec",
+            "Hisense TV primary network interface transmit throughput (bytes/sec)",
+            registry=self.registry,
+        )
 
         # Keep last known UID -> (primary_label, category) for netstats window gauges
         self._uid_labels: dict[int, tuple[str, str]] = {}
@@ -157,6 +187,18 @@ class PrometheusSink:
             return
 
         self.wakefulness.set(snapshot.power.numeric_value)
+
+        if snapshot.vitals is not None:
+            v = snapshot.vitals
+            if v.cpu_percent is not None:
+                self.cpu_percent.set(v.cpu_percent)
+            if v.mem_total_kb > 0:
+                self.memory_used_percent.set(v.mem_used_percent)
+                self.memory_available_bytes.set(v.mem_available_kb * 1024)
+            if v.disk_total_kb > 0:
+                self.disk_used_percent.set(v.disk_used_percent)
+            self.net_rx_bps.set(v.net_rx_bps)
+            self.net_tx_bps.set(v.net_tx_bps)
 
         for ident in snapshot.uid_catalog:
             self._uid_labels[ident.uid] = (ident.primary_label, ident.category)

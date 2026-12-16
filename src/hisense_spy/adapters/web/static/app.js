@@ -20,6 +20,198 @@ function fmtCount(n) {
   return `${Math.round(num)}`;
 }
 
+function fmtRate(bps) {
+  return `${fmtBytes(bps)}/s`;
+}
+
+function fmtKbAsMbOrGb(kb) {
+  const bytes = Number(kb || 0) * 1024;
+  return fmtBytes(bytes);
+}
+
+function setVitalMeter(elId, pct, forceClass = "") {
+  const bar = document.getElementById(elId);
+  if (!bar) return;
+  const clamped = Math.max(0, Math.min(100, Number(pct || 0)));
+  bar.style.width = `${clamped.toFixed(1)}%`;
+  if (forceClass) {
+    bar.className = `vital-meter-fill ${forceClass}`;
+  } else if (clamped >= 90) {
+    bar.className = "vital-meter-fill meter-danger";
+  } else if (clamped >= 75) {
+    bar.className = "vital-meter-fill meter-warn";
+  } else {
+    bar.className = "vital-meter-fill";
+  }
+}
+
+function renderMiniVitalSvg(
+  elId,
+  points,
+  standbyIntervals,
+  { fixedMax = null, color = "var(--accent)", secondary = null, fmt = (v) => `${Number(v).toFixed(1)}%` } = {}
+) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!points || points.length < 2) {
+    el.innerHTML = '<p class="muted small">Collecting samples (needs 2+ polls)…</p>';
+    return;
+  }
+
+  const tsList = points.map((p) => Number(p.ts || 0));
+  const vals = points.map((p) => Number(p.val || 0));
+  const secVals = secondary ? secondary.map((p) => Number(p.val || 0)) : [];
+  const minTs = tsList[0];
+  const maxTs = tsList[tsList.length - 1] || minTs + 60;
+  const spanTs = Math.max(60, maxTs - minTs);
+  const rawMax = Math.max(...vals, ...secVals, 1);
+  const maxVal = fixedMax !== null ? fixedMax : rawMax;
+
+  const W = 420;
+  const H = 92;
+  const padL = 44;
+  const padR = 8;
+  const padT = 8;
+  const padB = 18;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const xOf = (t) => padL + ((t - minTs) / spanTs) * plotW;
+  const yOf = (v) => padT + plotH - (Math.min(maxVal, Math.max(0, v)) / maxVal) * plotH;
+
+  const standbySvg = (standbyIntervals || [])
+    .map(([s, e]) => {
+      const cs = Math.max(minTs, Number(s || 0));
+      const ce = Math.min(maxTs, Math.max(Number(e || 0), Number(s || 0) + 60));
+      if (ce <= cs) return "";
+      const x1 = xOf(cs);
+      const w = Math.max(2, xOf(ce) - x1);
+      return `<rect x="${x1.toFixed(1)}" y="${padT}" width="${w.toFixed(1)}" height="${plotH}" fill="var(--warn)" opacity="0.16" />`;
+    })
+    .join("");
+
+  const coords = points.map((p, i) => [xOf(tsList[i]), yOf(vals[i])]);
+  const linePts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const areaPts = `${coords[0][0].toFixed(1)},${padT + plotH} ${linePts} ${coords[coords.length - 1][0].toFixed(1)},${padT + plotH}`;
+
+  let secSvg = "";
+  if (secondary && secondary.length === points.length) {
+    const sCoords = secondary.map((p, i) => [xOf(tsList[i]), yOf(secVals[i])]);
+    const sPts = sCoords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    const sArea = `${sCoords[0][0].toFixed(1)},${padT + plotH} ${sPts} ${sCoords[sCoords.length - 1][0].toFixed(1)},${padT + plotH}`;
+    secSvg = `<polygon points="${sArea}" fill="var(--ok)" opacity="0.14" />
+      <polyline fill="none" stroke="var(--ok)" stroke-width="1.6" points="${sPts}" />`;
+  }
+
+  el.innerHTML = `<svg class="vital-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="var(--border)" stroke-dasharray="2,3" />
+    <line x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}" stroke="var(--border)" stroke-dasharray="2,3" />
+    <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="var(--border)" />
+    ${standbySvg}
+    ${secSvg}
+    <polygon points="${areaPts}" fill="${color}" opacity="0.14" />
+    <polyline fill="none" stroke="${color}" stroke-width="1.8" points="${linePts}" />
+    <text x="${padL - 5}" y="${padT + 4}" text-anchor="end" font-size="9.5" fill="var(--muted)">${escapeHtml(fmt(maxVal))}</text>
+    <text x="${padL - 5}" y="${padT + plotH + 3}" text-anchor="end" font-size="9.5" fill="var(--muted)">0</text>
+    <text x="${padL}" y="${H - 4}" text-anchor="start" font-size="9.5" fill="var(--muted)">${escapeHtml(fmtHour(minTs))}</text>
+    <text x="${W - padR}" y="${H - 4}" text-anchor="end" font-size="9.5" fill="var(--muted)">${escapeHtml(fmtHour(maxTs))}</text>
+  </svg>`;
+}
+
+function renderVitalsPanels(vitalsData) {
+  if (!vitalsData) return;
+  const latest = vitalsData.latest;
+  const series = vitalsData.series || [];
+  const standby = vitalsData.standby_intervals || [];
+  const metaEl = document.getElementById("vitals-meta");
+
+  if (!latest) {
+    if (metaEl) metaEl.textContent = "Waiting for initial TV hardware vitals poll…";
+    return;
+  }
+
+  if (metaEl) {
+    const cores = latest.cpu_cores ? `${latest.cpu_cores}-core ARM` : "TV CPU";
+    metaEl.textContent = `${cores} · ${vitalsData.raw_count || series.length} samples (${series.length} plotted) · Interface: ${latest.net_iface || "wlan0"}`;
+  }
+
+  // 1. CPU
+  const cpuVal = latest.cpu_percent;
+  document.getElementById("vital-cpu-val").textContent =
+    cpuVal === null || cpuVal === undefined ? "measuring…" : `${Number(cpuVal).toFixed(1)}%`;
+  setVitalMeter("vital-cpu-bar", cpuVal || 0);
+  const ioStr = latest.iowait_percent != null ? ` · IOwait ${Number(latest.iowait_percent).toFixed(1)}%` : "";
+  document.getElementById("vital-cpu-sub").textContent =
+    `Load: ${Number(latest.load_1m || 0).toFixed(2)} / ${Number(latest.load_5m || 0).toFixed(2)} / ${Number(latest.load_15m || 0).toFixed(2)}${ioStr}`;
+  const cpuPts = series
+    .filter((s) => s.cpu_percent !== null && s.cpu_percent !== undefined)
+    .map((s) => ({ ts: s.ts, val: s.cpu_percent }));
+  renderMiniVitalSvg("vital-cpu-chart", cpuPts, standby, {
+    fixedMax: 100,
+    color: "var(--accent)",
+    fmt: (v) => `${Math.round(v)}%`,
+  });
+
+  // 2. Memory
+  const memPct = Number(latest.mem_used_percent || 0);
+  document.getElementById("vital-mem-val").textContent = `${memPct.toFixed(1)}%`;
+  setVitalMeter("vital-mem-bar", memPct);
+  const swapTxt = latest.swap_total_kb > 0 ? ` · Swap ${fmtKbAsMbOrGb(latest.swap_used_kb)}` : "";
+  document.getElementById("vital-mem-sub").textContent =
+    `Used ${fmtKbAsMbOrGb(latest.mem_used_kb)} / ${fmtKbAsMbOrGb(latest.mem_total_kb)} · Avail ${fmtKbAsMbOrGb(latest.mem_available_kb)}${swapTxt}`;
+  renderMiniVitalSvg(
+    "vital-mem-chart",
+    series.map((s) => ({ ts: s.ts, val: s.mem_used_percent })),
+    standby,
+    {
+      fixedMax: 100,
+      color: memPct >= 85 ? "var(--warn)" : "var(--ok)",
+      fmt: (v) => `${Math.round(v)}%`,
+    }
+  );
+
+  // 3. Storage (/data)
+  const diskPct = Number(latest.disk_used_percent || 0);
+  document.getElementById("vital-disk-val").textContent = `${diskPct.toFixed(1)}%`;
+  setVitalMeter("vital-disk-bar", diskPct);
+  document.getElementById("vital-disk-sub").textContent =
+    `Used ${fmtKbAsMbOrGb(latest.disk_used_kb)} / ${fmtKbAsMbOrGb(latest.disk_total_kb)} · Free ${fmtKbAsMbOrGb(latest.disk_avail_kb)}`;
+  renderMiniVitalSvg(
+    "vital-disk-chart",
+    series.map((s) => ({ ts: s.ts, val: s.disk_used_percent })),
+    standby,
+    {
+      fixedMax: 100,
+      color: diskPct >= 85 ? "var(--danger)" : "var(--accent)",
+      fmt: (v) => `${Math.round(v)}%`,
+    }
+  );
+
+  // 4. Network Throughput (wlan0/eth0 RX + TX)
+  const iface = latest.net_iface || "wlan0";
+  document.getElementById("vital-net-title").textContent = `Network (${iface})`;
+  document.getElementById("vital-net-val").textContent =
+    `↓ ${fmtRate(latest.net_rx_bps)} · ↑ ${fmtRate(latest.net_tx_bps)}`;
+  const peakRx = Math.max(...series.map((s) => Number(s.net_rx_bps || 0)), 1);
+  const peakTx = Math.max(...series.map((s) => Number(s.net_tx_bps || 0)), 1);
+  const peakAny = Math.max(peakRx, peakTx, 1);
+  const currAny = Math.max(Number(latest.net_rx_bps || 0), Number(latest.net_tx_bps || 0));
+  setVitalMeter("vital-net-bar", (currAny / peakAny) * 100, "meter-accent");
+  document.getElementById("vital-net-sub").textContent =
+    `Peak ↓ ${fmtRate(peakRx)} · Peak ↑ ${fmtRate(peakTx)}`;
+  renderMiniVitalSvg(
+    "vital-net-chart",
+    series.map((s) => ({ ts: s.ts, val: s.net_tx_bps })),
+    standby,
+    {
+      fixedMax: null,
+      color: "var(--accent)",
+      secondary: series.map((s) => ({ ts: s.ts, val: s.net_rx_bps })),
+      fmt: (v) => fmtRate(v),
+    }
+  );
+}
+
 function fmtHour(epochSec) {
   const d = new Date(Number(epochSec) * 1000);
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -64,73 +256,181 @@ function copyTextFallback(text) {
   return Promise.resolve();
 }
 
+function showDebloatFeedback(message, isError = false) {
+  const el = document.getElementById("debloat-feedback");
+  if (!el) return;
+  el.textContent = message;
+  el.className = `debloat-feedback ${isError ? "feedback-err" : "feedback-ok"}`;
+  el.hidden = false;
+}
+
 function renderDebloatTable(debloatData) {
   const sumEl = document.getElementById("debloat-summary");
   const discEl = document.getElementById("debloat-disclaimer");
+  const pinWrap = document.getElementById("debloat-pin-wrap");
+  const badgeEl = document.getElementById("tab-badge-debloat");
   const tbody = document.getElementById("tbody-debloat");
   if (!tbody || !debloatData) return;
 
   if (discEl && debloatData.disclaimer) {
     discEl.textContent = debloatData.disclaimer;
   }
+  if (pinWrap) {
+    pinWrap.hidden = !debloatData.pin_required;
+  }
 
   const s = debloatData.summary || {};
+  if (badgeEl) {
+    badgeEl.textContent = s.actionable ? String(s.actionable) : "";
+  }
   if (sumEl) {
     sumEl.innerHTML = [
-      `<span class="pill">Actionable: ${s.actionable || 0}</span>`,
-      `<span class="pill pill-ok">Safe: ${s.safe || 0}</span>`,
-      `<span class="pill pill-warn">Caution: ${s.caution || 0}</span>`,
-      `<span class="pill pill-ok">Already Applied: ${s.applied || 0}</span>`,
-      `<span class="pill">Keep Enabled: ${s.protected || 0}</span>`,
+      `<span class="pill pill-warn">Pending: ${s.actionable || 0}</span>`,
+      `<span class="pill pill-ok">Applied: ${s.applied || 0}</span>`,
+      `<span class="pill">Safe: ${s.safe || 0}</span>`,
+      `<span class="pill">Caution: ${s.caution || 0}</span>`,
+      `<span class="pill">Protected: ${s.protected || 0}</span>`,
     ].join("");
   }
 
   const actionFilter = document.getElementById("debloat-action-filter")?.value || "";
   const safetyFilter = document.getElementById("debloat-safety-filter")?.value || "";
+  const statusFilter = document.getElementById("debloat-status-filter")?.value || "";
 
   const items = (debloatData.items || []).filter((item) => {
     if (actionFilter && item.action !== actionFilter) return false;
     if (safetyFilter && item.safety !== safetyFilter) return false;
+    if (statusFilter && item.status !== statusFilter) return false;
     return true;
   });
 
   if (!items.length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="muted">No recommendations match the selected filter.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="muted">No recommendations match the selected filter.</td></tr>';
     return;
   }
 
-  const safetyRank = { safe: 3, caution: 2, keep: 1 };
-  const statusRank = { recommended: 3, applied: 2, protected: 1 };
+  const actionsEnabled = Boolean(debloatData.actions_enabled);
+  const statusRank = { recommended: 4, applied: 3, protected: 2, manual: 1 };
+  const ledLabels = {
+    applied: "Applied",
+    recommended: "Pending",
+    protected: "Protected",
+    manual: "TV Menu",
+  };
 
   tbody.innerHTML = items
     .map((r) => {
+      const ledState = r.led_state || (r.actionable ? r.status : "manual");
+      const ledLabel = ledLabels[ledState] || r.status;
+      const rank = statusRank[ledState] ?? 0;
+
+      let controlHtml = "";
+      if (!r.actionable) {
+        const lbl = r.action === "keep" ? "Keep" : "TV Menu";
+        controlHtml = `<span class="badge badge-muted">${lbl}</span>`;
+      } else if (!actionsEnabled) {
+        controlHtml = `<span class="badge badge-muted" title="Set ENABLE_TV_ACTIONS=true in .env to enable one-click Apply/Undo">Read-only</span>`;
+      } else if (r.status === "applied") {
+        const undoLabel = r.action === "uninstall" ? "Restore" : "Undo";
+        controlHtml = `<button type="button" class="btn-action btn-action-undo" data-rec-id="${escapeHtml(r.id)}" data-mode="undo" data-safety="${escapeHtml(r.safety)}" data-title="${escapeHtml(r.title)}">${undoLabel}</button>`;
+      } else {
+        const applyLabel =
+          r.action === "disable"
+            ? "Disable"
+            : r.action === "uninstall"
+              ? "Uninstall"
+              : r.action === "enable"
+                ? "Enable"
+                : "Apply";
+        controlHtml = `<button type="button" class="btn-action btn-action-apply" data-rec-id="${escapeHtml(r.id)}" data-mode="apply" data-safety="${escapeHtml(r.safety)}" data-title="${escapeHtml(r.title)}">${applyLabel}</button>`;
+      }
+
+      const activeCmd = r.status === "applied" && r.undo_command ? r.undo_command : r.command;
       const undoHtml = r.undo_command
         ? `<div class="cmd-undo"><strong>Undo:</strong> <span class="mono">${escapeHtml(r.undo_command)}</span></div>`
         : "";
+
       return `<tr>
-        <th data-value="${escapeHtml(r.title)} ${escapeHtml(r.target)}">
-          <div>${escapeHtml(r.title)}</div>
-          <div class="muted mono">${escapeHtml(r.target)}</div>
+        <th data-value="${rank}">
+          <span class="led-cell" title="Live TV status: ${escapeHtml(ledLabel)}">
+            <span class="led led-${escapeHtml(ledState)}" aria-hidden="true"></span>
+            <span>${escapeHtml(ledLabel)}</span>
+          </span>
         </th>
-        <td data-value="${escapeHtml(r.action)}"><span class="badge badge-${escapeHtml(r.action)}">${escapeHtml(r.action)}</span></td>
-        <td data-value="${safetyRank[r.safety] ?? 0}"><span class="badge badge-${escapeHtml(r.safety)}">${escapeHtml(r.safety)}</span></td>
-        <td data-value="${escapeHtml(r.impact)}">${escapeHtml(r.impact)}</td>
-        <td data-value="${statusRank[r.status] ?? 0}"><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span></td>
+        <td class="debloat-opt-cell" data-value="${escapeHtml(r.title)} ${escapeHtml(r.target)}">
+          <div class="debloat-opt-title">${escapeHtml(r.title)}</div>
+          <div class="muted mono">${escapeHtml(r.target)}</div>
+          <div class="debloat-opt-badges">
+            <span class="badge badge-${escapeHtml(r.action)}">${escapeHtml(r.action)}</span>
+            <span class="badge badge-${escapeHtml(r.safety)}">${escapeHtml(r.safety)}</span>
+            <span class="badge badge-muted">${escapeHtml(r.impact)}</span>
+          </div>
+        </td>
         <td class="debloat-why">
           <div>${escapeHtml(r.reason)}</div>
           <div class="debloat-evidence mono">${escapeHtml(r.evidence)}</div>
         </td>
         <td class="debloat-cmd">
-          <div class="cmd-row">
-            <code class="cmd-code mono">${escapeHtml(r.command)}</code>
-            <button type="button" class="btn-copy" data-cmd="${escapeHtml(r.command)}">Copy</button>
+          <div class="cmd-actions">
+            <button type="button" class="btn-copy" data-cmd="${escapeHtml(activeCmd)}">Copy cmd</button>
           </div>
-          ${undoHtml}
+          <details class="cmd-details">
+            <summary>Inspect ADB / Undo</summary>
+            <code class="cmd-code mono">${escapeHtml(r.command)}</code>
+            ${undoHtml}
+          </details>
         </td>
+        <td>${controlHtml}</td>
       </tr>`;
     })
     .join("");
   reapplyActiveSort("tbl-debloat");
+}
+
+async function runDebloatAction(btn) {
+  const recId = btn.dataset.recId;
+  const mode = btn.dataset.mode;
+  const safety = btn.dataset.safety || "";
+  const title = btn.dataset.title || recId;
+  if (!recId || !mode) return;
+
+  if (mode === "apply" && safety === "caution") {
+    const ok = window.confirm(
+      `Caution: "${title}" has feature trade-offs (reversible via Undo).\n\nApply this change on your TV now?`
+    );
+    if (!ok) return;
+  }
+
+  const hours = Number(document.getElementById("window-select")?.value || 24);
+  const pin = document.getElementById("debloat-pin-input")?.value || "";
+  const prevLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Working…";
+
+  try {
+    const res = await fetch("/api/debloat/action", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(pin ? { "X-Action-Pin": pin } : {}),
+      },
+      body: JSON.stringify({ rec_id: recId, mode, hours, pin }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `HTTP ${res.status}`);
+    }
+    if (data.plan) {
+      lastDebloatData = data.plan;
+      renderDebloatTable(data.plan);
+    }
+    showDebloatFeedback(`${mode === "apply" ? "Applied" : "Reverted"} "${title}" on TV — live LED status verified.`);
+    refreshAll().catch(console.error);
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = prevLabel;
+    showDebloatFeedback(`Failed (${title}): ${err.message || err}`, true);
+  }
 }
 
 function renderTrendChart(timeseries, standbyIntervals, metric) {
@@ -434,7 +734,7 @@ async function refreshAll() {
     : `/api/dns?hours=${encodeURIComponent(hours)}`;
   const socketsUrl = showLan ? "/api/sockets?wan_only=false" : "/api/sockets?wan_only=true";
 
-  const [overview, talkers, leaks, sockets, dnsData, auditData, debloatData] = await Promise.all([
+  const [overview, talkers, leaks, sockets, dnsData, auditData, debloatData, vitalsData] = await Promise.all([
     fetchJson(`/api/overview?hours=${encodeURIComponent(hours)}`),
     fetchJson(talkersUrl),
     fetchJson(`/api/standby-leaks?hours=${encodeURIComponent(hours)}`),
@@ -442,6 +742,7 @@ async function refreshAll() {
     fetchJson(dnsUrl),
     fetchJson("/api/audit"),
     fetchJson(`/api/debloat?hours=${encodeURIComponent(hours)}`),
+    fetchJson(`/api/vitals?hours=${encodeURIComponent(hours)}`),
   ]);
 
   renderStatus(overview.status);
@@ -449,6 +750,10 @@ async function refreshAll() {
   const sum = overview.summary || {};
   const samples = overview.samples || {};
   document.getElementById("m-alerts").textContent = `${sum.high_alerts || 0} High / ${sum.total_alerts || 0} Total`;
+  const alertsBadge = document.getElementById("tab-badge-alerts");
+  if (alertsBadge) {
+    alertsBadge.textContent = sum.total_alerts ? String(sum.total_alerts) : "";
+  }
   document.getElementById("m-alerts-sub").textContent = `High-risk audit flags: ${sum.high_risk_flags || 0}`;
   document.getElementById("m-tx").textContent = fmtBytes(sum.total_tx_bytes);
   document.getElementById("m-rx").textContent = `RX: ${fmtBytes(sum.total_rx_bytes)} (${hours}h)`;
@@ -460,6 +765,7 @@ async function refreshAll() {
   const metric = document.getElementById("trend-metric").value || "tx_bytes";
   lastTrendTimeseries = overview.timeseries || [];
   lastStandbyIntervals = overview.standby_intervals || [];
+  renderVitalsPanels(vitalsData);
   renderTrendChart(lastTrendTimeseries, lastStandbyIntervals, metric);
   renderCategoryBars(overview.categories || {}, "category-bars-tx", "tx_bytes", "TX");
   renderCategoryBars(overview.categories || {}, "category-bars-rx", "rx_bytes", "RX");
@@ -644,7 +950,15 @@ document.getElementById("debloat-action-filter").addEventListener("change", () =
 document.getElementById("debloat-safety-filter").addEventListener("change", () => {
   if (lastDebloatData) renderDebloatTable(lastDebloatData);
 });
+document.getElementById("debloat-status-filter").addEventListener("change", () => {
+  if (lastDebloatData) renderDebloatTable(lastDebloatData);
+});
 document.getElementById("tbody-debloat").addEventListener("click", (ev) => {
+  const actionBtn = ev.target.closest("button.btn-action");
+  if (actionBtn) {
+    runDebloatAction(actionBtn);
+    return;
+  }
   const btn = ev.target.closest("button.btn-copy");
   if (!btn) return;
   const cmd = btn.dataset.cmd || "";

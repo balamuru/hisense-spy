@@ -145,13 +145,31 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
 
     engine = CollectorEngine(transport, settings, sinks=sinks, cast_client=cast)
 
+    action_executor = None
+    if settings.enable_tv_actions and isinstance(transport, AdbTransport):
+        from hisense_spy.transport.actions import AdbActionExecutor
+
+        action_executor = AdbActionExecutor(
+            transport,
+            on_after_action=engine.refresh_audit_now,
+        )
+        logging.getLogger("hisense_spy.cli").info(
+            "Opt-in TV debloat/tuning actions ENABLED (PIN required: %s)",
+            bool(settings.tv_actions_pin.strip()),
+        )
+
     web_server = None
     if settings.enable_web and not args.no_web and not args.max_ticks:
         try:
             import uvicorn
             from hisense_spy.adapters.web.app import create_app
 
-            app = create_app(sqlite_path=settings.sqlite_path, collector=engine)
+            app = create_app(
+                sqlite_path=settings.sqlite_path,
+                collector=engine,
+                action_executor=action_executor,
+                actions_pin=settings.tv_actions_pin,
+            )
             config = uvicorn.Config(
                 app,
                 host=settings.web_host,
@@ -284,6 +302,7 @@ def _add_run_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--dns-port", type=int, default=None, help="Enable passive UDP DNS logger on port (e.g. 53 or 5353)")
     p.add_argument("--dns-upstream", default=None, help="Upstream DNS server (default: 1.1.1.1:53)")
     p.add_argument("--readonly", action="store_true", help="Serve Web UI read-only against SQLite without polling ADB")
+    p.add_argument("--enable-actions", action="store_true", help="Opt-in: allow Apply/Undo buttons in Debloat & Tune tab")
     p.add_argument("--max-ticks", type=int, default=None, help="Stop after N poll cycles")
 
 
@@ -368,6 +387,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             overrides["enable_dns_proxy"] = True
         if args.dns_upstream is not None:
             overrides["dns_upstream"] = args.dns_upstream
+        if args.enable_actions:
+            overrides["enable_tv_actions"] = True
     elif cmd == "status":
         if args.sqlite_path is not None:
             overrides["sqlite_path"] = args.sqlite_path

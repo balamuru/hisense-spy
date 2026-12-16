@@ -117,6 +117,18 @@ def _evaluate_flags(
         risk_fn=lambda v: "low" if v == "0" else "medium",
         note="Google usage & diagnostics opt-in flag (0=off, 1=on).",
     )
+    for anim_key in (
+        "window_animation_scale",
+        "transition_animation_scale",
+        "animator_duration_scale",
+    ):
+        add_flag(
+            "global",
+            global_settings,
+            anim_key,
+            risk_fn=lambda v: "info",
+            note="UI animation speed multiplier (1.0=default, 0.5=2x faster menus).",
+        )
 
     return flags
 
@@ -135,6 +147,9 @@ def build_privacy_audit(
     usage_stats_packages: list[str],
     services: list[ServiceRecord],
     jobs: list[ScheduledJob],
+    disabled_packages: list[str] | None = None,
+    uninstalled_packages: list[str] | None = None,
+    bg_restricted_packages: list[str] | None = None,
 ) -> PrivacyAuditReport:
     """Assemble a complete, PII-free passive PrivacyAuditReport."""
     flags = _evaluate_flags(global_settings, secure_settings, system_settings)
@@ -219,4 +234,7 @@ def build_privacy_audit(
         running_vendor_services=tuple(enriched_services),
         scheduled_jobs=enriched_jobs,
         total_packages=len(all_pkgs),
+        disabled_packages=tuple(sorted(set(disabled_packages or ()))),
+        uninstalled_packages=tuple(sorted(set(uninstalled_packages or ()))),
+        bg_restricted_packages=tuple(sorted(set(bg_restricted_packages or ()))),
     )

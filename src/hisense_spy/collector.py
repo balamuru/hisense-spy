@@ -26,6 +26,7 @@ from hisense_spy.models import (
     TelemetrySnapshot,
 )
 from hisense_spy.parsers import (
+    VitalsTracker,
     parse_activity_services,
     parse_activity_top,
     parse_appops_query,
@@ -33,6 +34,7 @@ from hisense_spy.parsers import (
     parse_jobscheduler,
     parse_media_sessions,
     parse_netstats_checkin,
+    parse_package_names,
     parse_packages,
     parse_power,
     parse_proc_net,
@@ -73,6 +75,7 @@ class CollectorEngine:
         self._active_tv_host: str = serial_host if serial_host and serial_host != "auto" else settings.tv_host
         self.catalog = UidCatalog()
         self.delta_tracker = DeltaTracker()
+        self.vitals_tracker = VitalsTracker()
         self._device_info: DeviceInfo | None = None
         self._last_slow_ts: float = 0.0
         self._last_connectivity: ConnectivityInfo | None = None
@@ -172,6 +175,23 @@ class CollectorEngine:
             raw.extend(parse_proc_net(out, proto))  # type: ignore[arg-type]
         return enrich_sockets(raw, self.catalog, rdns=self.rdns)
 
+    def _collect_vitals(self, ts: float):
+        """Read-only hardware vitals probe (/proc/stat, meminfo, loadavg, df, net/dev)."""
+        def _safe_shell(cmd: str) -> str:
+            try:
+                return self.transport.shell(cmd)
+            except TransportError:
+                return ""
+
+        return self.vitals_tracker.compute(
+            timestamp=ts,
+            stat_raw=_safe_shell("cat /proc/stat"),
+            meminfo_raw=_safe_shell("cat /proc/meminfo"),
+            loadavg_raw=_safe_shell("cat /proc/loadavg"),
+            df_raw=_safe_shell("df -k /data"),
+            net_dev_raw=_safe_shell("cat /proc/net/dev"),
+        )
+
     def collect_audit(self, *, now: float | None = None, sockets: list[SocketFlow] | None = None) -> PrivacyAuditReport:
         """Run a full passive privacy audit (packages, settings, DNS, appops, services, jobs)."""
         ts = time.time() if now is None else now
@@ -180,7 +200,30 @@ class CollectorEngine:
         assert self._device_info is not None
 
         pkg_raw = self.transport.shell("pm list packages -U")
-        self.catalog.update(parse_packages(pkg_raw))
+        installed_pkgs = parse_packages(pkg_raw)
+        self.catalog.update(installed_pkgs)
+        installed_names = {p.name for p in installed_pkgs}
+
+        # Read-only package state & AppOps probes for live Debloat & Tune LED status
+        disabled_pkgs: list[str] = []
+        uninstalled_pkgs: list[str] = []
+        bg_restricted_pkgs: list[str] = []
+        try:
+            disabled_pkgs = parse_package_names(self.transport.shell("pm list packages -d"))
+        except TransportError:
+            disabled_pkgs = []
+        try:
+            all_uninstalled_inc = parse_package_names(self.transport.shell("pm list packages -u"))
+            if all_uninstalled_inc:
+                uninstalled_pkgs = sorted(set(all_uninstalled_inc) - installed_names)
+        except TransportError:
+            uninstalled_pkgs = []
+        try:
+            bg_restricted_pkgs = parse_appops_query(
+                self.transport.shell("cmd appops query-op --user 0 RUN_IN_BACKGROUND ignore")
+            )
+        except TransportError:
+            bg_restricted_pkgs = []
 
         global_s = parse_settings(
             self.transport.shell("settings list global"), scrub=self.settings.scrub_pii
@@ -216,8 +259,17 @@ class CollectorEngine:
             usage_stats_packages=usage_pkgs,
             services=services,
             jobs=jobs,
+            disabled_packages=disabled_pkgs,
+            uninstalled_packages=uninstalled_pkgs,
+            bg_restricted_packages=bg_restricted_pkgs,
         )
         self._last_slow_ts = ts
+        return report
+
+    def refresh_audit_now(self) -> PrivacyAuditReport:
+        """Immediately re-run the read-only audit & dispatch to sinks (used after Apply/Undo)."""
+        report = self.collect_audit()
+        self._dispatch_audit(report)
         return report
 
     def collect_once(self, *, include_slow: bool | None = None, now: float | None = None) -> TelemetrySnapshot:
@@ -251,6 +303,7 @@ class CollectorEngine:
                 catalog=self.catalog,
             )
             sockets = self._collect_sockets()
+            vitals = self._collect_vitals(ts)
 
             should_run_slow = (
                 include_slow
@@ -283,6 +336,7 @@ class CollectorEngine:
                 traffic_deltas=tuple(deltas),
                 sockets=tuple(sockets),
                 audit=audit_report,
+                vitals=vitals,
             )
             self._dispatch_snapshot(snapshot)
             if audit_report is not None:

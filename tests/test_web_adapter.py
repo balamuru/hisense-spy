@@ -47,6 +47,10 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
     assert 'hidden="until-found"' in r_idx.text
     assert 'id="category-bars-tx"' in r_idx.text
     assert 'id="category-bars-rx"' in r_idx.text
+    assert 'id="vital-cpu-chart"' in r_idx.text
+    assert 'id="vital-mem-chart"' in r_idx.text
+    assert 'id="vital-disk-chart"' in r_idx.text
+    assert 'id="vital-net-chart"' in r_idx.text
     assert 'id="tbl-debloat"' in r_idx.text
     assert 'command="--sort"' in r_idx.text
     assert 'role="status"' in r_idx.text
@@ -66,6 +70,7 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
         "/api/sockets",
         "/api/audit",
         "/api/debloat",
+        "/api/vitals",
     ):
         resp = client.get(path)
         assert resp.status_code == 200, f"{path} failed: {resp.text}"
@@ -82,12 +87,68 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
     assert any(s["scope"] == "dns_bypass" for s in sockets)
 
     debloat = client.get("/api/debloat").json()
+    assert debloat["actions_enabled"] is False
     assert debloat["summary"]["actionable"] > 0
     assert any(i["action"] == "disable" for i in debloat["items"])
     assert any(i["action"] == "enable" for i in debloat["items"])
     assert any(i["action"] == "uninstall" for i in debloat["items"])
     assert any(i["action"] == "setting" for i in debloat["items"])
     assert any(i["action"] == "keep" for i in debloat["items"])
+
+    # Read-only default blocks POST /api/debloat/action with 403
+    r_ro = client.post(
+        "/api/debloat/action",
+        json={"rec_id": "pkg:com.vt.tv.aiot", "mode": "apply"},
+    )
+    assert r_ro.status_code == 403
+
+
+def test_debloat_action_endpoint_with_opt_in_executor_and_pin(tmp_path: Path) -> None:
+    db_path = tmp_path / "action_test.db"
+    bus = _seed_db(db_path)
+    executed: list[list[str]] = []
+
+    class _FakeExecutor:
+        def execute(self, commands: list[str]) -> list[str]:
+            executed.append(list(commands))
+            return ["ok" for _ in commands]
+
+    app = create_app(
+        sqlite_path=db_path,
+        live_sink=bus,
+        action_executor=_FakeExecutor(),
+        actions_pin="4242",
+    )
+    client = TestClient(app)
+
+    assert client.get("/api/debloat").json()["actions_enabled"] is True
+    assert client.get("/api/debloat").json()["pin_required"] is True
+
+    # Missing/wrong PIN -> 401
+    r_bad_pin = client.post(
+        "/api/debloat/action",
+        json={"rec_id": "pkg:com.vt.tv.aiot", "mode": "apply", "pin": "0000"},
+    )
+    assert r_bad_pin.status_code == 401
+    assert executed == []
+
+    # Protected package -> 400
+    r_protected = client.post(
+        "/api/debloat/action",
+        json={"rec_id": "pkg:com.google.android.gms", "mode": "apply", "pin": "4242"},
+    )
+    assert r_protected.status_code == 400
+
+    # Valid allowlisted action -> 200
+    r_ok = client.post(
+        "/api/debloat/action",
+        json={"rec_id": "pkg:com.vt.tv.aiot", "mode": "apply", "pin": "4242"},
+    )
+    assert r_ok.status_code == 200
+    body = r_ok.json()
+    assert body["ok"] is True
+    assert executed == [["pm disable-user --user 0 com.vt.tv.aiot"]]
+    assert "plan" in body
 
 
 def test_sse_stream_emits_snapshot_event(tmp_path: Path) -> None:

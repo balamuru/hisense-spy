@@ -8,16 +8,18 @@ Strictly decoupled from ADB: reads persisted state exclusively from
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import threading
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Literal
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-from hisense_spy.analysis.debloat import evaluate_debloat_plan
+from hisense_spy.analysis.debloat import evaluate_debloat_plan, resolve_debloat_action_commands
 from hisense_spy.analysis.insights import evaluate_insights
 from hisense_spy.analysis.report import build_digest, format_digest_markdown
 from hisense_spy.models import PrivacyAuditReport, TelemetrySnapshot
@@ -102,11 +104,20 @@ def _enqueue_drop_oldest(q: asyncio.Queue[dict[str, Any]], item: dict[str, Any])
         pass
 
 
+class _DebloatActionRequest(BaseModel):
+    rec_id: str
+    mode: Literal["apply", "undo"]
+    hours: float = 24.0
+    pin: str = ""
+
+
 def create_app(
     *,
     sqlite_path: Path | str,
     collector: Any = None,
     live_sink: LiveEventSink | None = None,
+    action_executor: Any = None,
+    actions_pin: str = "",
 ) -> FastAPI:
     """Create the FastAPI application backed by TelemetryRepository (SQLite)."""
     repo = TelemetryRepository(sqlite_path)
@@ -117,6 +128,8 @@ def create_app(
     app = FastAPI(title="hisense-spy", version="0.1.0")
     app.state.repo = repo
     app.state.live_sink = bus
+    app.state.action_executor = action_executor
+    expected_pin = actions_pin.strip()
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -271,8 +284,19 @@ def create_app(
     def api_audit() -> dict[str, Any]:
         return {"audit": repo.get_latest_audit()}
 
-    @app.get("/api/debloat")
-    def api_debloat(hours: float = Query(default=24.0, ge=1.0, le=720.0)) -> dict[str, Any]:
+    @app.get("/api/vitals")
+    def api_vitals(hours: float = Query(default=24.0, ge=1.0, le=720.0)) -> dict[str, Any]:
+        vitals_data = repo.get_vitals_history(hours=hours, max_points=180)
+        power_hist = repo.get_power_history(hours=hours)
+        return {
+            "hours": hours,
+            "latest": vitals_data["latest"],
+            "series": vitals_data["series"],
+            "raw_count": vitals_data["raw_count"],
+            "standby_intervals": collapse_standby_intervals(power_hist),
+        }
+
+    def _build_debloat(hours: float) -> dict[str, Any]:
         status = repo.get_latest_status()
         audit = repo.get_latest_audit()
         tv_host = (
@@ -286,7 +310,49 @@ def create_app(
             standby_leaks=repo.get_standby_leaks(hours=hours),
             audit=audit,
             tv_host=tv_host,
+            actions_enabled=action_executor is not None,
+            pin_required=bool(expected_pin),
         )
+
+    @app.get("/api/debloat")
+    def api_debloat(hours: float = Query(default=24.0, ge=1.0, le=720.0)) -> dict[str, Any]:
+        return _build_debloat(hours)
+
+    @app.post("/api/debloat/action")
+    def api_debloat_action(payload: _DebloatActionRequest, request: Request) -> dict[str, Any]:
+        if action_executor is None:
+            raise HTTPException(
+                status_code=403,
+                detail="TV actions are disabled (read-only mode). Set ENABLE_TV_ACTIONS=true in .env to enable Apply/Undo buttons.",
+            )
+        if expected_pin:
+            supplied = (payload.pin or request.headers.get("x-action-pin") or "").strip()
+            if not supplied or not hmac.compare_digest(supplied, expected_pin):
+                raise HTTPException(status_code=401, detail="Invalid or missing TV actions PIN.")
+
+        audit = repo.get_latest_audit()
+        try:
+            commands = resolve_debloat_action_commands(
+                payload.rec_id, payload.mode, audit=audit
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        try:
+            outputs = action_executor.execute(commands)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        return {
+            "ok": True,
+            "rec_id": payload.rec_id,
+            "mode": payload.mode,
+            "commands": commands,
+            "outputs": outputs,
+            "plan": _build_debloat(payload.hours),
+        }
 
     @app.get("/api/devices")
     def api_devices() -> dict[str, Any]:

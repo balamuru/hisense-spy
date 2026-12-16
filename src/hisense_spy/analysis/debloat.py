@@ -1,12 +1,14 @@
-"""Read-only Debloat, Privacy Hardening & Performance Tuning Advisor.
+"""Debloat, Privacy Hardening & Performance Tuning Advisor + Server-Side Action Resolver.
 
-Pure analysis module (zero third-party deps, zero TV mutations). Evaluates
-persisted `uid_catalog`, live traffic/standby-leak telemetry, and `PrivacyAuditReport`
-flags to generate tailored, reversible ADB commands and Google TV settings advice.
+Pure analysis module (zero third-party deps, zero subprocess/transport imports).
+Evaluates persisted `uid_catalog`, live traffic/standby-leak telemetry, and
+`PrivacyAuditReport` (including disabled/uninstalled packages, settings flags,
+and AppOps restrictions) to compute live LED states and reversible ADB actions.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -14,11 +16,14 @@ ActionType = Literal["disable", "enable", "uninstall", "setting", "keep"]
 SafetyLevel = Literal["safe", "caution", "keep"]
 ImpactArea = Literal["privacy", "performance", "both"]
 ApplyStatus = Literal["recommended", "applied", "protected"]
+LedState = Literal["applied", "recommended", "protected", "manual"]
+
+_SAFE_PKG_RE = re.compile(r"^[A-Za-z0-9._]+$")
 
 
 @dataclass(frozen=True)
 class DebloatRecommendation:
-    """Single read-only debloat, hardening, or tuning recommendation."""
+    """Single debloat, hardening, or tuning recommendation with live LED status."""
 
     rec_id: str
     target: str
@@ -34,6 +39,8 @@ class DebloatRecommendation:
     detected: bool = True
     tx_bytes: int = 0
     rx_bytes: int = 0
+    actionable: bool = True
+    led_state: LedState = "recommended"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -51,6 +58,8 @@ class DebloatRecommendation:
             "detected": self.detected,
             "tx_bytes": self.tx_bytes,
             "rx_bytes": self.rx_bytes,
+            "actionable": self.actionable,
+            "led_state": self.led_state,
         }
 
 
@@ -82,7 +91,7 @@ _PACKAGE_RULES: tuple[_PackageRule, ...] = (
         action="disable",
         safety="safe",
         impact="both",
-        reason="Runs Hisense automatic content/scene recognition in the background under shared UID 1000. Disabling cuts vendor tracking without affecting HDMI or streaming apps.",
+        reason="Runs Hisense automatic content/scene recognition under shared UID 1000. Disabling cuts vendor tracking without affecting HDMI or streaming apps.",
     ),
     _PackageRule(
         package="com.vt.tv.smartsense.ui",
@@ -114,7 +123,7 @@ _PACKAGE_RULES: tuple[_PackageRule, ...] = (
         action="disable",
         safety="safe",
         impact="both",
-        reason="Keeps an unauthenticated LAN port (38400) open and generates steady background chatter. Safe to disable unless you stream local files via DLNA.",
+        reason="Keeps LAN port 38400 open and generates steady background chatter. Safe to disable unless you stream local files via DLNA.",
     ),
     _PackageRule(
         package="com.vt.alexa",
@@ -289,6 +298,8 @@ _PACKAGE_RULES: tuple[_PackageRule, ...] = (
     ),
 )
 
+_PACKAGE_RULES_BY_NAME: dict[str, _PackageRule] = {r.package: r for r in _PACKAGE_RULES}
+
 _ACTION_ORDER: dict[ActionType, int] = {
     "setting": 0,
     "enable": 1,
@@ -307,6 +318,96 @@ def _adb_prefix(tv_host: str | None) -> str:
     return "adb -s <TV_IP>:5555 shell"
 
 
+def resolve_debloat_action_commands(
+    rec_id: str,
+    mode: Literal["apply", "undo"],
+    *,
+    audit: dict[str, Any] | None = None,
+) -> list[str]:
+    """Map an allowlisted recommendation ID + mode to exact single ADB shell commands.
+
+    Never accepts arbitrary user-supplied shell text. Raises ValueError for protected,
+    manual-only, or unknown recommendation IDs.
+    """
+    if mode not in ("apply", "undo"):
+        raise ValueError(f"Unsupported mode: {mode!r}")
+
+    flags_by_key = {str(f.get("key") or ""): f for f in (audit or {}).get("flags", [])}
+
+    if rec_id.startswith("pkg:"):
+        pkg = rec_id[len("pkg:") :]
+        rule = _PACKAGE_RULES_BY_NAME.get(pkg)
+        if rule is None:
+            raise ValueError(f"Unknown package recommendation: {rec_id}")
+        if rule.action == "keep":
+            raise ValueError(f"Protected package cannot be modified: {pkg}")
+        if rule.action == "disable":
+            return (
+                [f"pm disable-user --user 0 {pkg}"]
+                if mode == "apply"
+                else [f"pm enable {pkg}"]
+            )
+        if rule.action == "uninstall":
+            return (
+                [f"pm uninstall --user 0 {pkg}"]
+                if mode == "apply"
+                else [f"cmd package install-existing {pkg}"]
+            )
+        raise ValueError(f"Unsupported package action: {rule.action}")
+
+    if rec_id.startswith("appops:"):
+        pkg = rec_id[len("appops:") :]
+        if not pkg or "." not in pkg or not _SAFE_PKG_RE.match(pkg):
+            raise ValueError(f"Invalid package name for appops action: {pkg!r}")
+        if pkg in _PACKAGE_RULES_BY_NAME and _PACKAGE_RULES_BY_NAME[pkg].action == "keep":
+            raise ValueError(f"Protected package cannot be restricted: {pkg}")
+        op_val = "ignore" if mode == "apply" else "allow"
+        return [f"cmd appops set {pkg} RUN_IN_BACKGROUND {op_val}"]
+
+    if rec_id == "setting:acr_service_enable":
+        acr_flag = flags_by_key.get("acr_service_enable")
+        ns = str((acr_flag or {}).get("namespace") or "global")
+        if ns not in ("global", "secure", "system"):
+            ns = "global"
+        return [f"settings put {ns} acr_service_enable {'0' if mode == 'apply' else '1'}"]
+
+    if rec_id == "setting:location_mode":
+        return [f"settings put secure location_mode {'0' if mode == 'apply' else '3'}"]
+
+    if rec_id == "enable:private_dns":
+        if mode == "apply":
+            return [
+                "settings put global private_dns_mode hostname",
+                "settings put global private_dns_specifier dns.adguard-dns.com",
+            ]
+        return [
+            "settings put global private_dns_mode off",
+            "settings delete global private_dns_specifier",
+        ]
+
+    if rec_id == "enable:limit_ad_tracking":
+        return [f"settings put secure limit_ad_tracking {'1' if mode == 'apply' else '0'}"]
+
+    if rec_id == "setting:upload_apk_enable":
+        return [f"settings put global upload_apk_enable {'0' if mode == 'apply' else '1'}"]
+
+    if rec_id == "setting:multi_cb":
+        return [f"settings put global multi_cb {'0' if mode == 'apply' else '1'}"]
+
+    if rec_id == "setting:captive_portal_mode":
+        return [f"settings put global captive_portal_mode {'0' if mode == 'apply' else '1'}"]
+
+    if rec_id == "setting:animation_scales":
+        scale = "0.5" if mode == "apply" else "1.0"
+        return [
+            f"settings put global window_animation_scale {scale}",
+            f"settings put global transition_animation_scale {scale}",
+            f"settings put global animator_duration_scale {scale}",
+        ]
+
+    raise ValueError(f"Recommendation is manual-only or unknown: {rec_id}")
+
+
 def evaluate_debloat_plan(
     *,
     installed_packages: list[dict[str, Any]],
@@ -314,8 +415,10 @@ def evaluate_debloat_plan(
     standby_leaks: list[dict[str, Any]],
     audit: dict[str, Any] | None,
     tv_host: str | None = None,
+    actions_enabled: bool = False,
+    pin_required: bool = False,
 ) -> dict[str, Any]:
-    """Generate a tailored, reversible, read-only debloat & tuning plan from persisted TV state."""
+    """Generate a tailored, reversible debloat & tuning plan with live LED status."""
     adb = _adb_prefix(tv_host)
 
     # Index installed packages -> {pkg_name: {uid, category}}
@@ -324,11 +427,18 @@ def evaluate_debloat_plan(
         name = str(row.get("package") or "").strip()
         if name:
             pkg_map[name] = row
-    # Also include vendor_packages from latest audit in case uid_catalog hasn't refreshed
     for vp in (audit or {}).get("vendor_packages", []):
         name = str(vp.get("name") or "").strip()
         if name and name not in pkg_map:
-            pkg_map[name] = {"package": name, "uid": vp.get("uid", -1), "category": vp.get("category", "unknown")}
+            pkg_map[name] = {
+                "package": name,
+                "uid": vp.get("uid", -1),
+                "category": vp.get("category", "unknown"),
+            }
+
+    disabled_pkgs = {str(p) for p in (audit or {}).get("disabled_packages", [])}
+    uninstalled_pkgs = {str(p) for p in (audit or {}).get("uninstalled_packages", [])}
+    bg_restricted_pkgs = {str(p) for p in (audit or {}).get("bg_restricted_packages", [])}
 
     # Index traffic & standby leaks by UID
     traffic_by_uid: dict[int, dict[str, int]] = {}
@@ -343,7 +453,6 @@ def evaluate_debloat_plan(
         int(lk.get("uid", -1)): int(lk.get("standby_tx_bytes") or 0) for lk in standby_leaks
     }
 
-    # Index running vendor services & flags from latest audit
     running_pkgs = {
         str(s.get("package") or "") for s in (audit or {}).get("running_vendor_services", [])
     }
@@ -354,40 +463,55 @@ def evaluate_debloat_plan(
     recs: list[DebloatRecommendation] = []
     covered_pkgs: set[str] = set()
 
-    # 1. Package-level recommendations (matched against actually installed packages)
+    # 1. Package-level recommendations (installed OR disabled OR user-0 uninstalled)
     for rule in _PACKAGE_RULES:
         info = pkg_map.get(rule.package)
-        if info is None:
+        is_disabled = rule.package in disabled_pkgs
+        is_uninstalled = rule.package in uninstalled_pkgs
+        if info is None and not is_disabled and not is_uninstalled:
             continue
         covered_pkgs.add(rule.package)
-        uid = int(info.get("uid", -1))
+        uid = int((info or {}).get("uid", -1))
         stats = traffic_by_uid.get(uid, {})
         tx_b = int(stats.get("tx_bytes", 0))
         rx_b = int(stats.get("rx_bytes", 0))
         leak_b = max(int(stats.get("standby_tx_bytes", 0)), int(leaks_by_uid.get(uid, 0)))
 
-        ev_parts = [f"Installed (uid {uid})"]
-        if uid == 1000:
-            ev_parts.append("shared UID 1000")
-        elif tx_b > 0 or rx_b > 0:
-            ev_parts.append(f"window: {_fmt_bytes(tx_b)} TX / {_fmt_bytes(rx_b)} RX")
-        if leak_b > 0 and uid != 1000:
-            ev_parts.append(f"standby leak: {_fmt_bytes(leak_b)} TX")
-        if rule.package in running_pkgs:
-            ev_parts.append("running service detected")
+        if is_uninstalled:
+            ev_parts = ["Uninstalled for user 0 (restorable)"]
+        elif is_disabled:
+            ev_parts = [f"Disabled (uid {uid})" if uid >= 0 else "Disabled"]
+        else:
+            ev_parts = [f"Enabled (uid {uid})"]
+            if uid == 1000:
+                ev_parts.append("shared UID 1000")
+            elif tx_b > 0 or rx_b > 0:
+                ev_parts.append(f"{_fmt_bytes(tx_b)} TX / {_fmt_bytes(rx_b)} RX")
+            if leak_b > 0 and uid != 1000:
+                ev_parts.append(f"standby leak: {_fmt_bytes(leak_b)} TX")
+            if rule.package in running_pkgs:
+                ev_parts.append("running service")
 
         if rule.action == "disable":
             cmd = f"{adb} pm disable-user --user 0 {rule.package}"
             undo = f"{adb} pm enable {rule.package}"
-            status: ApplyStatus = "recommended"
+            is_applied = is_disabled or is_uninstalled
+            status: ApplyStatus = "applied" if is_applied else "recommended"
+            led: LedState = "applied" if is_applied else "recommended"
+            actionable = True
         elif rule.action == "uninstall":
             cmd = f"{adb} pm uninstall --user 0 {rule.package}"
             undo = f"{adb} cmd package install-existing {rule.package}"
-            status = "recommended"
+            is_applied = is_uninstalled or is_disabled
+            status = "applied" if is_applied else "recommended"
+            led = "applied" if is_applied else "recommended"
+            actionable = True
         else:  # keep
             cmd = f"# Keep enabled — inspect only: {adb} dumpsys package {rule.package} | head -n 20"
             undo = f"{adb} pm enable {rule.package}"
             status = "protected"
+            led = "protected"
+            actionable = False
 
         recs.append(
             DebloatRecommendation(
@@ -405,10 +529,12 @@ def evaluate_debloat_plan(
                 detected=True,
                 tx_bytes=tx_b if uid != 1000 else 0,
                 rx_bytes=rx_b if uid != 1000 else 0,
+                actionable=actionable,
+                led_state=led,
             )
         )
 
-    # 2. Dynamic background-restriction suggestions for chatty non-vendor apps leaking in standby
+    # 2. Dynamic background-restriction suggestions for chatty apps leaking in standby (or already restricted)
     for lk in standby_leaks:
         uid = int(lk.get("uid", -1))
         label = str(lk.get("primary_label") or "")
@@ -419,6 +545,40 @@ def evaluate_debloat_plan(
         pkg_name = label.split(" ", 1)[0]
         if pkg_name in covered_pkgs or "." not in pkg_name or cat not in ("streaming_app", "third_party"):
             continue
+        if not _SAFE_PKG_RE.match(pkg_name):
+            continue
+        covered_pkgs.add(pkg_name)
+        is_restricted = pkg_name in bg_restricted_pkgs
+        recs.append(
+            DebloatRecommendation(
+                rec_id=f"appops:{pkg_name}",
+                target=pkg_name,
+                title=f"Restrict Background Activity ({pkg_name})",
+                action="setting",
+                safety="safe",
+                impact="both",
+                status="applied" if is_restricted else "recommended",
+                reason="App transmitted data while the TV was Asleep. Ignoring RUN_IN_BACKGROUND keeps foreground playback working while curbing standby wakeups.",
+                evidence=(
+                    f"RUN_IN_BACKGROUND=ignore active · prior standby TX: {_fmt_bytes(leak_b)}"
+                    if is_restricted
+                    else f"Observed {_fmt_bytes(leak_b)} TX while TV Asleep (uid {uid})"
+                ),
+                command=f"{adb} cmd appops set {pkg_name} RUN_IN_BACKGROUND ignore",
+                undo_command=f"{adb} cmd appops set {pkg_name} RUN_IN_BACKGROUND allow",
+                detected=True,
+                tx_bytes=leak_b,
+                actionable=True,
+                led_state="applied" if is_restricted else "recommended",
+            )
+        )
+
+    # Also keep already-restricted apps visible so user can Undo them cleanly
+    for pkg_name in sorted(bg_restricted_pkgs):
+        if pkg_name in covered_pkgs or "." not in pkg_name or not _SAFE_PKG_RE.match(pkg_name):
+            continue
+        if pkg_name in _PACKAGE_RULES_BY_NAME and _PACKAGE_RULES_BY_NAME[pkg_name].action == "keep":
+            continue
         covered_pkgs.add(pkg_name)
         recs.append(
             DebloatRecommendation(
@@ -428,18 +588,18 @@ def evaluate_debloat_plan(
                 action="setting",
                 safety="safe",
                 impact="both",
-                status="recommended",
-                reason="App transmitted data while the TV was Asleep. Ignoring RUN_IN_BACKGROUND keeps foreground playback working while curbing standby wakeups.",
-                evidence=f"Observed {_fmt_bytes(leak_b)} TX while TV Asleep (uid {uid})",
+                status="applied",
+                reason="Background execution is currently restricted via AppOps while foreground use remains allowed.",
+                evidence="Current TV state: RUN_IN_BACKGROUND=ignore",
                 command=f"{adb} cmd appops set {pkg_name} RUN_IN_BACKGROUND ignore",
                 undo_command=f"{adb} cmd appops set {pkg_name} RUN_IN_BACKGROUND allow",
                 detected=True,
-                tx_bytes=leak_b,
+                actionable=True,
+                led_state="applied",
             )
         )
 
     # 3. Settings & Enable Recommendations (grounded in live audit flags + Android TV tuning)
-    # 3a. ACR flag
     acr_flag = flags_by_key.get("acr_service_enable")
     if acr_flag is not None:
         ns = str(acr_flag.get("namespace") or "global")
@@ -459,10 +619,11 @@ def evaluate_debloat_plan(
                 command=f"{adb} settings put {ns} acr_service_enable 0",
                 undo_command=f"{adb} settings put {ns} acr_service_enable 1",
                 detected=True,
+                actionable=True,
+                led_state="applied" if applied else "recommended",
             )
         )
 
-    # 3b. Location mode
     loc_flag = flags_by_key.get("location_mode")
     if loc_flag is not None:
         val = str(loc_flag.get("value") or "")
@@ -481,10 +642,11 @@ def evaluate_debloat_plan(
                 command=f"{adb} settings put secure location_mode 0",
                 undo_command=f"{adb} settings put secure location_mode 3",
                 detected=True,
+                actionable=True,
+                led_state="applied" if applied else "recommended",
             )
         )
 
-    # 3c. Enable Private DNS (DNS-over-TLS)
     pdns_flag = flags_by_key.get("private_dns_mode")
     pdns_spec = flags_by_key.get("private_dns_specifier")
     pdns_val = str(pdns_flag.get("value") or "unset") if pdns_flag else "unset"
@@ -514,10 +676,11 @@ def evaluate_debloat_plan(
                 f"{adb} settings delete global private_dns_specifier"
             ),
             detected=pdns_flag is not None,
+            actionable=True,
+            led_state="applied" if pdns_applied else "recommended",
         )
     )
 
-    # 3d. Enable Limit Ad Tracking
     ad_flag = flags_by_key.get("limit_ad_tracking")
     ad_val = str(ad_flag.get("value") or "unset") if ad_flag else "unset"
     ad_applied = ad_val == "1"
@@ -535,13 +698,15 @@ def evaluate_debloat_plan(
             command=f"{adb} settings put secure limit_ad_tracking 1",
             undo_command=f"{adb} settings put secure limit_ad_tracking 0",
             detected=ad_flag is not None,
+            actionable=True,
+            led_state="applied" if ad_applied else "recommended",
         )
     )
 
-    # 3e. Disable Play Protect APK Telemetry Uploads
     apk_flag = flags_by_key.get("upload_apk_enable")
     if apk_flag is not None:
         val = str(apk_flag.get("value") or "")
+        applied = val == "0"
         recs.append(
             DebloatRecommendation(
                 rec_id="setting:upload_apk_enable",
@@ -550,19 +715,21 @@ def evaluate_debloat_plan(
                 action="setting",
                 safety="safe",
                 impact="privacy",
-                status="applied" if val == "0" else "recommended",
+                status="applied" if applied else "recommended",
                 reason="Prevents Play Protect from uploading unknown app binaries and metadata in the background.",
                 evidence=f"Current TV value: global.upload_apk_enable={val}",
                 command=f"{adb} settings put global upload_apk_enable 0",
                 undo_command=f"{adb} settings put global upload_apk_enable 1",
                 detected=True,
+                actionable=True,
+                led_state="applied" if applied else "recommended",
             )
         )
 
-    # 3f. Disable Google Usage & Diagnostics
     mcb_flag = flags_by_key.get("multi_cb")
     if mcb_flag is not None:
         val = str(mcb_flag.get("value") or "")
+        applied = val == "0"
         recs.append(
             DebloatRecommendation(
                 rec_id="setting:multi_cb",
@@ -571,18 +738,20 @@ def evaluate_debloat_plan(
                 action="setting",
                 safety="safe",
                 impact="privacy",
-                status="applied" if val == "0" else "recommended",
+                status="applied" if applied else "recommended",
                 reason="Stops periodic diagnostic metrics and crash/usage uploads to Google.",
                 evidence=f"Current TV value: global.multi_cb={val}",
                 command=f"{adb} settings put global multi_cb 0",
                 undo_command=f"{adb} settings put global multi_cb 1",
                 detected=True,
+                actionable=True,
+                led_state="applied" if applied else "recommended",
             )
         )
 
-    # 3g. Disable Captive Portal Pings
     cp_flag = flags_by_key.get("captive_portal_mode")
     cp_val = str(cp_flag.get("value") or "1 (default)") if cp_flag else "1 (default)"
+    cp_applied = cp_val == "0"
     recs.append(
         DebloatRecommendation(
             rec_id="setting:captive_portal_mode",
@@ -591,16 +760,21 @@ def evaluate_debloat_plan(
             action="setting",
             safety="safe",
             impact="privacy",
-            status="applied" if cp_val == "0" else "recommended",
+            status="applied" if cp_applied else "recommended",
             reason="Stops Android from continuously pinging connectivitycheck.gstatic.com on a home Wi-Fi network without a login portal.",
             evidence=f"Current TV value: global.captive_portal_mode={cp_val}",
             command=f"{adb} settings put global captive_portal_mode 0",
             undo_command=f"{adb} settings put global captive_portal_mode 1",
             detected=cp_flag is not None,
+            actionable=True,
+            led_state="applied" if cp_applied else "recommended",
         )
     )
 
-    # 3h. Performance Tuning: 0.5x Animation Scales (makes MTK9603 menus feel 2x faster)
+    # 0.5x Animation Scales — check live global settings values!
+    anim_keys = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+    anim_vals = [str((flags_by_key.get(k) or {}).get("value") or "1.0") for k in anim_keys]
+    anim_applied = all(v in ("0.5", "0.50", "0", "0.0") for v in anim_vals)
     recs.append(
         DebloatRecommendation(
             rec_id="setting:animation_scales",
@@ -609,9 +783,9 @@ def evaluate_debloat_plan(
             action="setting",
             safety="safe",
             impact="performance",
-            status="recommended",
+            status="applied" if anim_applied else "recommended",
             reason="Cuts Google TV menu transition and window animation durations in half—noticeably snappier navigation on MTK9603 hardware.",
-            evidence="Android TV performance tweak (default scale is 1.0)",
+            evidence=f"Current scales (win/trans/anim): {' / '.join(anim_vals)}",
             command=(
                 f"{adb} settings put global window_animation_scale 0.5 && "
                 f"{adb} settings put global transition_animation_scale 0.5 && "
@@ -622,13 +796,14 @@ def evaluate_debloat_plan(
                 f"{adb} settings put global transition_animation_scale 1.0 && "
                 f"{adb} settings put global animator_duration_scale 1.0"
             ),
-            detected=False,
+            detected=any(k in flags_by_key for k in anim_keys),
+            actionable=True,
+            led_state="applied" if anim_applied else "recommended",
         )
     )
 
-    # 3i. Enable Apps-Only Mode or Lightweight Launcher (Projectivy)
     launcher_info = pkg_map.get("com.google.android.apps.tv.launcherx")
-    launcher_ev = "Google TV stock launcher detected"
+    launcher_ev = "Google TV stock launcher detected (TV menu setting)"
     launcher_tx = 0
     launcher_rx = 0
     if launcher_info:
@@ -650,17 +825,18 @@ def evaluate_debloat_plan(
             safety="safe",
             impact="both",
             status="recommended",
-            reason="Google TV's ad/recommendation carousels consume significant RAM and bandwidth. Turn on Apps-Only Mode in TV Settings → Accounts & Sign-in → your profile → Apps only mode, or install Projectivy Launcher from Play Store before disabling stock launcherx.",
+            reason="Google TV's ad/recommendation carousels consume significant RAM and bandwidth. Turn on Apps-Only Mode in TV Settings → Accounts & Sign-in → your profile → Apps only mode, or install Projectivy Launcher from Play Store.",
             evidence=launcher_ev,
             command="# TV Menu: Settings -> Accounts & Sign-in -> [Profile] -> Apps only mode -> ON (or install Projectivy Launcher via Play Store)",
             undo_command="# TV Menu: Settings -> Accounts & Sign-in -> [Profile] -> Apps only mode -> OFF",
             detected=launcher_info is not None,
             tx_bytes=launcher_tx,
             rx_bytes=launcher_rx,
+            actionable=False,
+            led_state="manual",
         )
     )
 
-    # Sort cleanly: recommended before applied/protected, safe before caution, then by action & traffic
     recs.sort(
         key=lambda r: (
             _STATUS_ORDER.get(r.status, 9),
@@ -680,12 +856,17 @@ def evaluate_debloat_plan(
         "protected": sum(1 for r in recs if r.status == "protected"),
     }
 
+    disclaimer = (
+        "Interactive TV actions enabled (ENABLE_TV_ACTIONS=true): Apply/Undo runs strictly allowlisted, reversible ADB commands and refreshes live LED status."
+        if actions_enabled
+        else "Read-only mode: set ENABLE_TV_ACTIONS=true in .env to unlock one-click Apply/Undo buttons (or copy commands to run manually)."
+    )
+
     return {
         "tv_host": tv_host or "",
-        "disclaimer": (
-            "Read-only advisor: hisense-spy never modifies your TV automatically. "
-            "Review each item's Safety badge, run commands manually over ADB, and keep the Undo command handy."
-        ),
+        "actions_enabled": actions_enabled,
+        "pin_required": pin_required,
+        "disclaimer": disclaimer,
         "summary": summary,
         "items": [r.to_dict() for r in recs],
     }

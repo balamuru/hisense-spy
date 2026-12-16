@@ -142,6 +142,7 @@ SQLite runs in **WAL mode** (`PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_
 | `socket_observations` | Enriched `/proc/net/*` snapshots (UID, scope, remote IP/port, rDNS). | Append-only; pruned after `RETENTION_DAYS`. |
 | `privacy_audits` | Full scrubbed `PrivacyAuditReport` JSON snapshots. | Append-only on slow audit; pruned after `ROLLUP_RETENTION_DAYS` (always preserving the latest row). |
 | `dns_events` | Passive UDP DNS queries and resolved IPs (`domain`, `domain_category`, `resolved_ip`, `status`). | Append-only; pruned after `RETENTION_DAYS`. Joined against `socket_observations.remote_ip` on read in `TelemetryRepository.get_active_sockets()`. |
+| `system_vitals` | TV hardware telemetry (`cpu_percent`, `load_1m/5m/15m`, RAM, `/data` disk, `wlan0` RX/TX B/s). | Append-only; pruned after `RETENTION_DAYS`; server-side downsampled (`<= 180` pts) in `/api/vitals`. |
 
 ---
 

@@ -11,24 +11,24 @@
   <header class="topbar">
     <div class="brand">
       <h1>hisense-spy</h1>
-      <span class="subtitle">Passive Google TV Telemetry &amp; Privacy Monitor</span>
+      <span class="subtitle">Google TV Telemetry &amp; Privacy</span>
     </div>
     <div class="status-pills" id="status-pills" aria-live="polite">
       <span class="pill" id="pill-adb">ADB: …</span>
       <span class="pill" id="pill-power">Power: …</span>
       <span class="pill" id="pill-app">App: …</span>
       <label class="filter-label">
-        Window:
+        Window
         <select id="window-select" aria-label="Digest lookback window">
           <option value="1">1h</option>
-          <option value="8">8h (Overnight)</option>
+          <option value="8">8h</option>
           <option value="24" selected>24h</option>
           <option value="168">7d</option>
         </select>
       </label>
-      <a id="link-export-md" class="btn btn-link" href="/api/report?hours=24&amp;format=markdown" target="_blank" rel="noopener">Digest (.md)</a>
+      <a id="link-export-md" class="btn btn-link" href="/api/report?hours=24&amp;format=markdown" target="_blank" rel="noopener">Digest</a>
       <a id="link-export-json" class="btn btn-link" href="/api/report?hours=24&amp;format=json" target="_blank" rel="noopener">JSON</a>
-      <button type="button" id="btn-refresh" class="btn">Refresh</button>
+      <button type="button" id="btn-refresh" class="btn btn-primary">Refresh</button>
     </div>
   </header>
 
@@ -36,22 +36,22 @@
     <div id="sort-status" role="status" class="sr-only"></div>
 
     <section class="cards" aria-label="Summary metrics">
-      <article class="card">
+      <article class="card card-accent-danger">
         <h2>Actionable Alerts</h2>
         <p class="metric" id="m-alerts">—</p>
         <p class="hint" id="m-alerts-sub">High-priority findings</p>
       </article>
-      <article class="card">
+      <article class="card card-accent-info">
         <h2>Transmitted / Received</h2>
         <p class="metric" id="m-tx">—</p>
         <p class="hint" id="m-rx">RX: —</p>
       </article>
-      <article class="card">
+      <article class="card card-accent-warn">
         <h2>Standby TX Leaks</h2>
         <p class="metric" id="m-leaks">—</p>
         <p class="hint" id="m-leaks-sub">Packages transmitting while Asleep</p>
       </article>
-      <article class="card">
+      <article class="card card-accent-ok">
         <h2>External WAN Sockets</h2>
         <p class="metric" id="m-sockets">—</p>
         <p class="hint" id="m-dns-sub">DNS queries logged: —</p>
@@ -60,11 +60,15 @@
 
     <div class="tabs" id="dashboard-tabs">
       <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Dashboard sections">
-        <button type="button" role="tab" id="tab-alerts" aria-selected="true" tabindex="0" focusgroupstart>Alerts &amp; Standby</button>
+        <button type="button" role="tab" id="tab-alerts" aria-selected="true" tabindex="0" focusgroupstart>
+          Alerts &amp; Standby <span class="tab-count" id="tab-badge-alerts"></span>
+        </button>
         <button type="button" role="tab" id="tab-trends" aria-selected="false" tabindex="-1">Trends &amp; Graphs</button>
         <button type="button" role="tab" id="tab-network" aria-selected="false" tabindex="-1">Sockets &amp; DNS</button>
         <button type="button" role="tab" id="tab-audit" aria-selected="false" tabindex="-1">Privacy Audit</button>
-        <button type="button" role="tab" id="tab-debloat" aria-selected="false" tabindex="-1">Debloat &amp; Tune</button>
+        <button type="button" role="tab" id="tab-debloat" aria-selected="false" tabindex="-1">
+          Debloat &amp; Tune <span class="tab-count" id="tab-badge-debloat"></span>
+        </button>
       </div>
 
       <div class="tab-panels">
@@ -74,7 +78,7 @@
             <section class="panel" aria-labelledby="insights-heading">
               <div class="panel-header">
                 <h2 id="insights-heading">Actionable Insights &amp; Alerts</h2>
-                <span class="muted" id="insights-meta">Plain-English findings from ADB + DNS telemetry</span>
+                <span class="muted small" id="insights-meta">Plain-English findings from ADB + DNS telemetry</span>
               </div>
               <div id="insights-list" class="insights-grid">
                 <p class="muted">Loading insights…</p>
@@ -109,6 +113,61 @@
         <!-- Tab 2: Trends & Graphs -->
         <div role="tabpanel" aria-labelledby="tab-trends" hidden="until-found">
           <div class="tab-stack">
+            <section class="panel" aria-labelledby="vitals-heading">
+              <div class="panel-header">
+                <div>
+                  <h2 id="vitals-heading">TV Hardware Vitals (btop-style)</h2>
+                  <span class="muted small" id="vitals-meta">Live MTK9603 CPU, RAM, /data storage &amp; interface throughput over time</span>
+                </div>
+                <div class="trend-controls">
+                  <span class="legend-item"><span class="legend-swatch swatch-rx"></span>RX / Active</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-line"></span>TX / Metric</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-standby"></span>TV Asleep</span>
+                </div>
+              </div>
+              <div class="vitals-grid">
+                <article class="vital-card">
+                  <div class="vital-head">
+                    <h3>CPU</h3>
+                    <span class="vital-val mono" id="vital-cpu-val">—</span>
+                  </div>
+                  <div class="vital-meter"><div class="vital-meter-fill" id="vital-cpu-bar"></div></div>
+                  <div class="vital-chart" id="vital-cpu-chart"><p class="muted small">Waiting for 2+ samples…</p></div>
+                  <div class="vital-foot mono" id="vital-cpu-sub">Load: —</div>
+                </article>
+
+                <article class="vital-card">
+                  <div class="vital-head">
+                    <h3>Memory (RAM)</h3>
+                    <span class="vital-val mono" id="vital-mem-val">—</span>
+                  </div>
+                  <div class="vital-meter"><div class="vital-meter-fill" id="vital-mem-bar"></div></div>
+                  <div class="vital-chart" id="vital-mem-chart"><p class="muted small">Waiting for samples…</p></div>
+                  <div class="vital-foot mono" id="vital-mem-sub">Used / Total: —</div>
+                </article>
+
+                <article class="vital-card">
+                  <div class="vital-head">
+                    <h3>Storage (/data)</h3>
+                    <span class="vital-val mono" id="vital-disk-val">—</span>
+                  </div>
+                  <div class="vital-meter"><div class="vital-meter-fill" id="vital-disk-bar"></div></div>
+                  <div class="vital-chart" id="vital-disk-chart"><p class="muted small">Waiting for samples…</p></div>
+                  <div class="vital-foot mono" id="vital-disk-sub">Free: —</div>
+                </article>
+
+                <article class="vital-card">
+                  <div class="vital-head">
+                    <h3 id="vital-net-title">Network</h3>
+                    <span class="vital-val mono" id="vital-net-val">—</span>
+                  </div>
+                  <div class="vital-meter"><div class="vital-meter-fill" id="vital-net-bar"></div></div>
+                  <div class="vital-chart" id="vital-net-chart"><p class="muted small">Waiting for 2+ samples…</p></div>
+                  <div class="vital-foot mono" id="vital-net-sub">Peak RX / TX: —</div>
+                </article>
+              </div>
+            </section>
+
             <section class="panel" aria-labelledby="trend-heading">
               <div class="panel-header">
                 <h2 id="trend-heading">Network Volume &amp; Standby Trend</h2>
@@ -116,7 +175,7 @@
                   <span class="legend-item"><span class="legend-swatch swatch-line"></span>Volume</span>
                   <span class="legend-item"><span class="legend-swatch swatch-standby"></span>TV Asleep</span>
                   <label class="filter-label">
-                    Series:
+                    Series
                     <select id="trend-metric" aria-label="Network trend metric">
                       <option value="tx_bytes" selected>TX Bytes (Uploads)</option>
                       <option value="rx_bytes">RX Bytes (Downloads)</option>
@@ -136,7 +195,7 @@
               <section class="panel" aria-labelledby="cat-tx-heading">
                 <div class="panel-header">
                   <h2 id="cat-tx-heading">Upload Volume by Category (TX)</h2>
-                  <span class="muted">Outbound share by package group</span>
+                  <span class="muted small">Outbound share</span>
                 </div>
                 <div id="category-bars-tx" class="category-bars">
                   <p class="muted">Loading upload breakdown…</p>
@@ -146,7 +205,7 @@
               <section class="panel" aria-labelledby="cat-rx-heading">
                 <div class="panel-header">
                   <h2 id="cat-rx-heading">Download Volume by Category (RX)</h2>
-                  <span class="muted">Inbound share by package group</span>
+                  <span class="muted small">Inbound share</span>
                 </div>
                 <div id="category-bars-rx" class="category-bars">
                   <p class="muted">Loading download breakdown…</p>
@@ -158,7 +217,7 @@
               <div class="panel-header">
                 <h2 id="talkers-heading">Top Talkers &amp; Sparklines</h2>
                 <label class="filter-label">
-                  Category:
+                  Category
                   <select id="cat-filter">
                     <option value="">All</option>
                     <option value="hisense_vidaa">Hisense / VIDAA</option>
@@ -226,7 +285,7 @@
               <div class="panel-header">
                 <h2 id="dns-heading">DNS Domain Activity</h2>
                 <label class="filter-label">
-                  Domain Type:
+                  Domain Type
                   <select id="dns-cat-filter">
                     <option value="">All</option>
                     <option value="acr_tracker">ACR / Ad Trackers</option>
@@ -265,7 +324,7 @@
             <section class="panel">
               <div class="panel-header">
                 <h2 id="audit-heading">Passive Privacy Audit &amp; Hidden Flags</h2>
-                <span class="muted" id="audit-meta"></span>
+                <span class="muted small" id="audit-meta"></span>
               </div>
               <div tabindex="0" role="region" aria-labelledby="audit-heading" class="table-wrapper">
                 <table id="tbl-audit" class="data-table sortable-table table-audit">
@@ -287,18 +346,22 @@
           </div>
         </div>
 
-        <!-- Tab 5: Debloat & Tune (Read-Only Recommendations) -->
+        <!-- Tab 5: Debloat & Tune -->
         <div role="tabpanel" aria-labelledby="tab-debloat" hidden="until-found">
           <div class="tab-stack">
             <section class="panel" aria-labelledby="debloat-heading">
               <div class="panel-header">
                 <div>
-                  <h2 id="debloat-heading">Debloat, Hardening &amp; Performance Suggestions</h2>
-                  <p class="hint" id="debloat-disclaimer">Read-only advisor: commands are never run automatically against your TV.</p>
+                  <h2 id="debloat-heading">Debloat, Hardening &amp; Performance Controls</h2>
+                  <p class="hint" id="debloat-disclaimer">Loading advisor status…</p>
                 </div>
                 <div class="trend-controls">
+                  <label class="filter-label" id="debloat-pin-wrap" hidden>
+                    PIN
+                    <input type="password" id="debloat-pin-input" class="pin-input" placeholder="Action PIN" autocomplete="off" />
+                  </label>
                   <label class="filter-label">
-                    Action:
+                    Action
                     <select id="debloat-action-filter" aria-label="Filter debloat recommendations by action">
                       <option value="">All</option>
                       <option value="disable">Disable</option>
@@ -309,7 +372,7 @@
                     </select>
                   </label>
                   <label class="filter-label">
-                    Safety:
+                    Safety
                     <select id="debloat-safety-filter" aria-label="Filter debloat recommendations by safety">
                       <option value="">All</option>
                       <option value="safe">Safe</option>
@@ -317,27 +380,44 @@
                       <option value="keep">Do Not Disable</option>
                     </select>
                   </label>
+                  <label class="filter-label">
+                    Status
+                    <select id="debloat-status-filter" aria-label="Filter debloat recommendations by status">
+                      <option value="">All</option>
+                      <option value="recommended">Pending</option>
+                      <option value="applied">Applied</option>
+                      <option value="protected">Protected</option>
+                    </select>
+                  </label>
                 </div>
               </div>
 
-              <div class="debloat-summary" id="debloat-summary" aria-live="polite"></div>
+              <div class="debloat-toolbar">
+                <div class="debloat-summary" id="debloat-summary" aria-live="polite"></div>
+                <div class="led-legend" aria-label="Status LED legend">
+                  <span class="legend-item"><span class="led led-applied" aria-hidden="true"></span>Applied</span>
+                  <span class="legend-item"><span class="led led-recommended" aria-hidden="true"></span>Pending</span>
+                  <span class="legend-item"><span class="led led-protected" aria-hidden="true"></span>Protected</span>
+                  <span class="legend-item"><span class="led led-manual" aria-hidden="true"></span>TV Menu</span>
+                </div>
+              </div>
 
-              <div tabindex="0" role="region" aria-labelledby="debloat-heading" class="table-wrapper">
+              <div id="debloat-feedback" class="debloat-feedback" role="status" hidden></div>
+
+              <div tabindex="0" role="region" aria-labelledby="debloat-heading" class="table-wrapper table-wrapper-tall">
                 <table id="tbl-debloat" class="data-table sortable-table table-debloat">
-                  <caption class="sr-only">Tailored read-only debloat, privacy hardening, and performance tuning suggestions</caption>
+                  <caption class="sr-only">Tailored debloat, privacy hardening, and performance controls with live LED status</caption>
                   <thead>
                     <tr>
-                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Target<span class="sort-icon" aria-hidden="true"></span></button></th>
-                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Action<span class="sort-icon" aria-hidden="true"></span></button></th>
-                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Safety<span class="sort-icon" aria-hidden="true"></span></button></th>
-                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Impact<span class="sort-icon" aria-hidden="true"></span></button></th>
-                      <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Status<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">LED / Status<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Optimization<span class="sort-icon" aria-hidden="true"></span></button></th>
                       <th scope="col">Why &amp; Live Evidence</th>
-                      <th scope="col">ADB Command &amp; Undo</th>
+                      <th scope="col">ADB Command</th>
+                      <th scope="col">Control</th>
                     </tr>
                   </thead>
                   <tbody id="tbody-debloat">
-                    <tr><td colspan="7" class="muted">Loading recommendations…</td></tr>
+                    <tr><td colspan="5" class="muted">Loading recommendations…</td></tr>
                   </tbody>
                 </table>
               </div>

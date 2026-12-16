@@ -121,6 +121,32 @@ CREATE TABLE IF NOT EXISTS dns_events (
 );
 CREATE INDEX IF NOT EXISTS idx_dns_events_ip_ts ON dns_events(resolved_ip, ts);
 CREATE INDEX IF NOT EXISTS idx_dns_events_ts ON dns_events(ts);
+
+CREATE TABLE IF NOT EXISTS system_vitals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    wakefulness TEXT NOT NULL,
+    cpu_percent REAL,
+    iowait_percent REAL,
+    cpu_cores INTEGER NOT NULL,
+    load_1m REAL NOT NULL,
+    load_5m REAL NOT NULL,
+    load_15m REAL NOT NULL,
+    mem_total_kb INTEGER NOT NULL,
+    mem_available_kb INTEGER NOT NULL,
+    mem_used_kb INTEGER NOT NULL,
+    mem_used_percent REAL NOT NULL,
+    swap_total_kb INTEGER NOT NULL,
+    swap_used_kb INTEGER NOT NULL,
+    disk_total_kb INTEGER NOT NULL,
+    disk_used_kb INTEGER NOT NULL,
+    disk_avail_kb INTEGER NOT NULL,
+    disk_used_percent REAL NOT NULL,
+    net_iface TEXT NOT NULL,
+    net_rx_bps REAL NOT NULL,
+    net_tx_bps REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_system_vitals_ts ON system_vitals(ts);
 """
 
 
@@ -316,6 +342,44 @@ class SqliteSink:
                     ],
                 )
 
+            if snapshot.vitals is not None:
+                v = snapshot.vitals
+                cur.execute(
+                    """
+                    INSERT INTO system_vitals (
+                        ts, wakefulness, cpu_percent, iowait_percent, cpu_cores,
+                        load_1m, load_5m, load_15m,
+                        mem_total_kb, mem_available_kb, mem_used_kb, mem_used_percent,
+                        swap_total_kb, swap_used_kb,
+                        disk_total_kb, disk_used_kb, disk_avail_kb, disk_used_percent,
+                        net_iface, net_rx_bps, net_tx_bps
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snapshot.timestamp,
+                        snapshot.power.wakefulness,
+                        v.cpu_percent,
+                        v.iowait_percent,
+                        v.cpu_cores,
+                        v.load_1m,
+                        v.load_5m,
+                        v.load_15m,
+                        v.mem_total_kb,
+                        v.mem_available_kb,
+                        v.mem_used_kb,
+                        v.mem_used_percent,
+                        v.swap_total_kb,
+                        v.swap_used_kb,
+                        v.disk_total_kb,
+                        v.disk_used_kb,
+                        v.disk_avail_kb,
+                        v.disk_used_percent,
+                        v.net_iface,
+                        v.net_rx_bps,
+                        v.net_tx_bps,
+                    ),
+                )
+
             self._conn.commit()
 
         # Opportunistically prune once per hour
@@ -410,7 +474,7 @@ class SqliteSink:
         with self._lock:
             if days > 0:
                 cutoff = ref - (days * 86400)
-                for table in ("power_samples", "traffic_deltas", "socket_observations", "dns_events"):
+                for table in ("power_samples", "traffic_deltas", "socket_observations", "dns_events", "system_vitals"):
                     cur = self._conn.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))
                     deleted[table] = cur.rowcount
             if rollup_days > 0:
@@ -873,3 +937,93 @@ class TelemetryRepository:
             return [dict(r) for r in rows]
         finally:
             conn.close()
+
+    def get_vitals_history(
+        self,
+        *,
+        hours: float = 24.0,
+        max_points: int = 180,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Return latest TV hardware vitals + downsampled time series (<= max_points)."""
+        ref = time.time() if now is None else now
+        since = ref - (hours * 3600.0)
+        conn = self._open()
+        try:
+            latest_row = conn.execute(
+                "SELECT * FROM system_vitals ORDER BY ts DESC LIMIT 1"
+            ).fetchone()
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT
+                        ts, wakefulness, cpu_percent, iowait_percent, cpu_cores,
+                        load_1m, load_5m, load_15m,
+                        mem_total_kb, mem_available_kb, mem_used_kb, mem_used_percent,
+                        swap_total_kb, swap_used_kb,
+                        disk_total_kb, disk_used_kb, disk_avail_kb, disk_used_percent,
+                        net_iface, net_rx_bps, net_tx_bps
+                    FROM system_vitals
+                    WHERE ts >= ?
+                    ORDER BY ts ASC
+                    """,
+                    (since,),
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+
+        # Server-side bucket averaging when sample count exceeds max_points (e.g. 7d window)
+        if len(rows) > max_points and max_points > 1:
+            stride = len(rows) / max_points
+            downsampled: list[dict[str, Any]] = []
+            for idx in range(max_points):
+                lo = int(idx * stride)
+                hi = max(lo + 1, int((idx + 1) * stride))
+                chunk = rows[lo:hi]
+                if not chunk:
+                    continue
+                cpu_vals = [float(c["cpu_percent"]) for c in chunk if c["cpu_percent"] is not None]
+                io_vals = [float(c["iowait_percent"]) for c in chunk if c["iowait_percent"] is not None]
+                last = chunk[-1]
+                downsampled.append(
+                    {
+                        "ts": round(sum(float(c["ts"]) for c in chunk) / len(chunk), 1),
+                        "wakefulness": last["wakefulness"],
+                        "cpu_percent": round(sum(cpu_vals) / len(cpu_vals), 1) if cpu_vals else None,
+                        "iowait_percent": round(sum(io_vals) / len(io_vals), 1) if io_vals else None,
+                        "cpu_cores": last["cpu_cores"],
+                        "load_1m": round(sum(float(c["load_1m"]) for c in chunk) / len(chunk), 2),
+                        "load_5m": last["load_5m"],
+                        "load_15m": last["load_15m"],
+                        "mem_total_kb": last["mem_total_kb"],
+                        "mem_available_kb": int(
+                            sum(int(c["mem_available_kb"]) for c in chunk) / len(chunk)
+                        ),
+                        "mem_used_kb": int(sum(int(c["mem_used_kb"]) for c in chunk) / len(chunk)),
+                        "mem_used_percent": round(
+                            sum(float(c["mem_used_percent"]) for c in chunk) / len(chunk), 1
+                        ),
+                        "swap_total_kb": last["swap_total_kb"],
+                        "swap_used_kb": last["swap_used_kb"],
+                        "disk_total_kb": last["disk_total_kb"],
+                        "disk_used_kb": last["disk_used_kb"],
+                        "disk_avail_kb": last["disk_avail_kb"],
+                        "disk_used_percent": round(
+                            sum(float(c["disk_used_percent"]) for c in chunk) / len(chunk), 1
+                        ),
+                        "net_iface": last["net_iface"],
+                        "net_rx_bps": round(sum(float(c["net_rx_bps"]) for c in chunk) / len(chunk), 1),
+                        "net_tx_bps": round(sum(float(c["net_tx_bps"]) for c in chunk) / len(chunk), 1),
+                    }
+                )
+            series = downsampled
+        else:
+            series = rows
+
+        return {
+            "latest": dict(latest_row) if latest_row else None,
+            "series": series,
+            "raw_count": len(rows),
+        }
