@@ -17,9 +17,11 @@ from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from hisense_spy.analysis.debloat import evaluate_debloat_plan
+from hisense_spy.analysis.insights import evaluate_insights
 from hisense_spy.analysis.report import build_digest, format_digest_markdown
 from hisense_spy.models import PrivacyAuditReport, TelemetrySnapshot
-from hisense_spy.sinks.sqlite import TelemetryRepository
+from hisense_spy.sinks.sqlite import TelemetryRepository, collapse_standby_intervals
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -157,10 +159,23 @@ def create_app(
         timeseries = repo.get_traffic_timeseries(hours=hours)
         audit = repo.get_latest_audit()
         dns_summary = repo.get_dns_summary(hours=hours)
-        insights = repo.get_insights(hours=hours)
         power_hist = repo.get_power_history(hours=hours)
+        insights = [
+            i.to_dict()
+            for i in evaluate_insights(
+                status=status,
+                talkers=talkers,
+                standby_leaks=leaks,
+                sockets=sockets,
+                audit=audit,
+                dns_summary=dns_summary,
+                power_history=power_hist,
+                hours=hours,
+            )
+        ]
         awake_n = sum(1 for p in power_hist if p.get("wakefulness") == "Awake")
         standby_n = sum(1 for p in power_hist if p.get("wakefulness") != "Awake")
+        standby_intervals = collapse_standby_intervals(power_hist)
 
         by_cat: dict[str, dict[str, int]] = {}
         for row in talkers:
@@ -190,9 +205,10 @@ def create_app(
                 "dns_domains": len(dns_summary),
                 "dns_queries": sum(int(d.get("query_count") or 0) for d in dns_summary),
             },
+            "insights": insights,
             "categories": by_cat,
             "timeseries": timeseries,
-            "power_history": power_hist,
+            "standby_intervals": standby_intervals,
         }
 
     @app.get("/api/insights")
@@ -254,6 +270,23 @@ def create_app(
     @app.get("/api/audit")
     def api_audit() -> dict[str, Any]:
         return {"audit": repo.get_latest_audit()}
+
+    @app.get("/api/debloat")
+    def api_debloat(hours: float = Query(default=24.0, ge=1.0, le=720.0)) -> dict[str, Any]:
+        status = repo.get_latest_status()
+        audit = repo.get_latest_audit()
+        tv_host = (
+            (status or {}).get("tv_host")
+            or (audit or {}).get("tv_host")
+            or ""
+        )
+        return evaluate_debloat_plan(
+            installed_packages=repo.get_installed_packages(),
+            talkers=repo.get_top_talkers(hours=hours),
+            standby_leaks=repo.get_standby_leaks(hours=hours),
+            audit=audit,
+            tv_host=tv_host,
+        )
 
     @app.get("/api/devices")
     def api_devices() -> dict[str, Any]:

@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from hisense_spy.analysis.insights import evaluate_insights
 from hisense_spy.analysis.plots import braille_plot, braille_sparkline
-from hisense_spy.sinks.sqlite import TelemetryRepository
+from hisense_spy.sinks.sqlite import TelemetryRepository, collapse_standby_intervals
 
 
 def fmt_bytes(num: int | float) -> str:
@@ -34,16 +35,32 @@ def build_digest(
     power_hist = repo.get_power_history(hours=hours, now=now)
     leaks = repo.get_standby_leaks(hours=hours, now=now)
     talkers = repo.get_top_talkers(hours=hours, now=now)
-    wan_sockets = repo.get_active_sockets(wan_only=True)
+    all_sockets = repo.get_active_sockets(include_listen=False)
+    wan_sockets = [
+        s for s in all_sockets if s.get("scope") in ("dns_bypass", "wan_https", "wan_other")
+    ]
     dns_summary = repo.get_dns_summary(hours=hours, now=now)
-    insights = repo.get_insights(hours=hours, now=now)
     audit = repo.get_latest_audit()
+    insights = [
+        i.to_dict()
+        for i in evaluate_insights(
+            status=status,
+            talkers=talkers,
+            standby_leaks=leaks,
+            sockets=all_sockets,
+            audit=audit,
+            dns_summary=dns_summary,
+            power_history=power_hist,
+            hours=hours,
+        )
+    ]
     devices = repo.get_devices()
     timeseries = repo.get_traffic_timeseries(hours=hours, now=now)
     uid_tx_series = repo.get_uid_tx_series(hours=hours)
 
     awake_n = sum(1 for p in power_hist if p.get("wakefulness") == "Awake")
     standby_n = sum(1 for p in power_hist if p.get("wakefulness") != "Awake")
+    standby_intervals = collapse_standby_intervals(power_hist)
 
     top_with_series: list[dict[str, Any]] = []
     for row in talkers[:15]:
@@ -79,7 +96,7 @@ def build_digest(
         "wan_sockets": wan_sockets,
         "dns_summary": dns_summary[:25],
         "timeseries": timeseries,
-        "power_history": power_hist,
+        "standby_intervals": standby_intervals,
     }
 
 

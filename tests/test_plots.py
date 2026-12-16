@@ -61,7 +61,10 @@ def test_digest_and_web_api_include_packet_timeseries_and_braille_plot(tmp_path:
     ov = client.get("/api/overview?hours=24").json()
     assert len(ov["timeseries"]) == 2
     assert "rx_packets" in ov["timeseries"][0]
-    assert "power_history" in ov
+    assert "standby_intervals" in ov
+    assert "power_history" not in ov
+    assert "insights" in ov
+    assert isinstance(ov["insights"], list)
 
     talkers = client.get("/api/talkers?hours=24").json()
     assert all("tx_series" in item for item in talkers["items"])

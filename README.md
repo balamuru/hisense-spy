@@ -133,7 +133,7 @@ docker compose -f docker-compose.yml -f docker-compose.local-build.yml up --buil
 ```
 
 ### 6. Endpoints
-- **Web Dashboard & Digest UI:** `http://<host-ip>:8555/` *(4 tabs: Alerts & Standby, Trends & Graphs, Sockets & DNS, Privacy Audit; `1h / 8h / 24h / 7d` window selector; `.md`/`.json` export)*
+- **Web Dashboard & Digest UI:** `http://<host-ip>:8555/` *(5 tabs: Alerts & Standby, Trends & Graphs, Sockets & DNS, Privacy Audit, Debloat & Tune; `1h / 8h / 24h / 7d` window selector; `.md`/`.json` export)*
 - **Prometheus Metrics:** `http://<host-ip>:9108/metrics`
 - **Grafana (`grafana` profile):** `http://<host-ip>:3000/` *(default `admin` / `hisense-spy`; opens directly to the pre-provisioned Hisense TV dashboard; set `GRAFANA_ADMIN_PASSWORD` and `GRAFANA_ROOT_URL=http://<host-ip>:3000` in `.env` if needed)*
 
@@ -221,7 +221,7 @@ No `.env` file is required — all settings have defaults (see [.env.example](.e
 | `ADB_KEYS_DIR` | *(empty locally; `/data` in Docker)* | Directory whose `.android/adbkey*` holds ADB RSA keys (empty uses `~/.android` locally) |
 | `POLL_FAST_SEC` / `POLL_STANDBY_SEC` / `POLL_SLOW_SEC` | `60` / `180` / `1800` | Gentle adaptive polling intervals (seconds: awake / asleep / full audit) |
 | `ENABLE_RDNS` / `SCRUB_PII` | `true` / `true` | Cached parallel reverse DNS on WAN IPs; mandatory PII scrubbing |
-| `ENABLE_SQLITE` / `SQLITE_PATH` | `true` / `./data/telemetry.db` | WAL-mode SQLite persistence (`RETENTION_DAYS=30`) |
+| `ENABLE_SQLITE` / `SQLITE_PATH` | `true` / `./data/telemetry.db` | WAL-mode SQLite persistence (`RETENTION_DAYS=30`, `ROLLUP_RETENTION_DAYS=90`) |
 | `ENABLE_PROMETHEUS` / `PROMETHEUS_PORT` | `true` / `9108` | Prometheus `/metrics` exporter |
 | `ENABLE_WEB` / `WEB_PORT` | `true` / `8555` | FastAPI + responsive HTML/JS dashboard & `/api/report` |
 | `ENABLE_DNS_PROXY` / `DNS_PORT` | `false` / `5353` | Optional passive UDP DNS forwarder (`DNS_UPSTREAM=1.1.1.1:53`; use port `53` on Pi/Docker) |

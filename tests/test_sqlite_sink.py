@@ -7,8 +7,15 @@ from pathlib import Path
 
 from hisense_spy.collector import CollectorEngine
 from hisense_spy.config import Settings
-from hisense_spy.models import PowerState, TelemetrySnapshot, TrafficDelta
-from hisense_spy.sinks.sqlite import SqliteSink, TelemetryRepository
+from hisense_spy.models import (
+    DeviceInfo,
+    NetstatsBucket,
+    PowerState,
+    PrivacyAuditReport,
+    TelemetrySnapshot,
+    TrafficDelta,
+)
+from hisense_spy.sinks.sqlite import SqliteSink, TelemetryRepository, collapse_standby_intervals
 from hisense_spy.transport.replay import ReplayTransport
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -127,3 +134,83 @@ def test_repository_queries_top_talkers_standby_leaks_and_retention(tmp_path: Pa
     devices = repo.get_devices()
     assert len(devices) == 1
     assert devices[0]["manufacturer"] == "Hisense"
+
+
+def test_rollup_retention_prunes_old_buckets_and_preserves_latest_audit(tmp_path: Path) -> None:
+    db_path = tmp_path / "rollup_retention.db"
+    sink = SqliteSink(db_path, retention_days=30, rollup_retention_days=90)
+    now = 1_800_000_000.0
+    try:
+        old_bucket = NetstatsBucket(
+            section="xt",
+            iface="wifi",
+            uid=-1,
+            set_type="all",
+            tag="0",
+            bucket_start_epoch=int(now - 120 * 86400),
+            bucket_duration_s=3600,
+            rx_bytes=1000,
+            rx_packets=10,
+            tx_bytes=500,
+            tx_packets=5,
+            ops=0,
+        )
+        recent_bucket = NetstatsBucket(
+            section="xt",
+            iface="wifi",
+            uid=-1,
+            set_type="all",
+            tag="0",
+            bucket_start_epoch=int(now - 10 * 86400),
+            bucket_duration_s=3600,
+            rx_bytes=2000,
+            rx_packets=20,
+            tx_bytes=800,
+            tx_packets=8,
+            ops=0,
+        )
+        # Record snapshot 60 days before `now` so auto-prune doesn't yet expire the 120d-old bucket
+        sink.on_snapshot(
+            TelemetrySnapshot(
+                timestamp=now - 60 * 86400,
+                tv_host="192.168.1.120",
+                adb_connected=True,
+                power=PowerState("Awake"),
+                netstats_buckets=(old_bucket, recent_bucket),
+            )
+        )
+        # Insert two old audits (150d ago and 120d ago) — pruning must keep the single latest audit
+        for age_days in (150, 120):
+            sink.on_audit(
+                PrivacyAuditReport(
+                    timestamp=now - age_days * 86400,
+                    tv_host="192.168.1.120",
+                    device=DeviceInfo(manufacturer="Hisense", model="TV", device="lushan"),
+                )
+            )
+        deleted = sink.prune_old_data(now=now, retention_days=30, rollup_retention_days=90)
+        assert deleted["netstats_buckets"] == 1
+        assert deleted["privacy_audits"] == 1
+    finally:
+        sink.close()
+
+    repo = TelemetryRepository(db_path)
+    ts_rows = repo.get_traffic_timeseries(hours=720)
+    assert len(ts_rows) == 1
+    assert ts_rows[0]["bucket_start_epoch"] == int(now - 10 * 86400)
+    latest_audit = repo.get_latest_audit()
+    assert latest_audit is not None
+    assert latest_audit["timestamp"] == now - 120 * 86400
+
+
+def test_collapse_standby_intervals() -> None:
+    samples = [
+        {"ts": 100.0, "wakefulness": "Awake"},
+        {"ts": 160.0, "wakefulness": "Asleep"},
+        {"ts": 340.0, "wakefulness": "Asleep"},
+        {"ts": 520.0, "wakefulness": "Awake"},
+        {"ts": 580.0, "wakefulness": "Dozing"},
+        {"ts": 760.0, "wakefulness": "Asleep"},
+    ]
+    assert collapse_standby_intervals(samples) == [[160.0, 520.0], [580.0, 760.0]]
+    assert collapse_standby_intervals([]) == []

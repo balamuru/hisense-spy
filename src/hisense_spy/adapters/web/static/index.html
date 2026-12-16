@@ -33,6 +33,8 @@
   </header>
 
   <main class="layout">
+    <div id="sort-status" role="status" class="sr-only"></div>
+
     <section class="cards" aria-label="Summary metrics">
       <article class="card">
         <h2>Actionable Alerts</h2>
@@ -62,6 +64,7 @@
         <button type="button" role="tab" id="tab-trends" aria-selected="false" tabindex="-1">Trends &amp; Graphs</button>
         <button type="button" role="tab" id="tab-network" aria-selected="false" tabindex="-1">Sockets &amp; DNS</button>
         <button type="button" role="tab" id="tab-audit" aria-selected="false" tabindex="-1">Privacy Audit</button>
+        <button type="button" role="tab" id="tab-debloat" aria-selected="false" tabindex="-1">Debloat &amp; Tune</button>
       </div>
 
       <div class="tab-panels">
@@ -83,15 +86,15 @@
                 <h2 id="standby-heading">Standby Leak Watchlist (TX while TV Asleep)</h2>
               </div>
               <div tabindex="0" role="region" aria-labelledby="standby-heading" class="table-wrapper">
-                <table class="data-table table-standby">
+                <table id="tbl-leaks" class="data-table sortable-table table-standby">
                   <caption class="sr-only">Packages transmitting bytes while TV is in standby</caption>
                   <thead>
                     <tr>
-                      <th>Package / UID</th>
-                      <th>Category</th>
-                      <th>Standby TX</th>
-                      <th>Standby RX</th>
-                      <th>Events</th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-leaks" command="--sort" aria-description="Sortable">Package / UID<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-leaks" command="--sort" aria-description="Sortable">Category<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-leaks" command="--sort" aria-description="Sortable">Standby TX<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-leaks" command="--sort" aria-description="Sortable">Standby RX<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-leaks" command="--sort" aria-description="Sortable">Events<span class="sort-icon" aria-hidden="true"></span></button></th>
                     </tr>
                   </thead>
                   <tbody id="tbody-leaks">
@@ -129,15 +132,27 @@
               <p class="hint mono" id="trend-meta"></p>
             </section>
 
-            <section class="panel" aria-labelledby="cat-chart-heading">
-              <div class="panel-header">
-                <h2 id="cat-chart-heading">Upload Volume by Category</h2>
-                <span class="muted">Compare vendor / MediaTek / Google / streaming shares</span>
-              </div>
-              <div id="category-bars" class="category-bars">
-                <p class="muted">Loading category breakdown…</p>
-              </div>
-            </section>
+            <div class="category-charts-grid">
+              <section class="panel" aria-labelledby="cat-tx-heading">
+                <div class="panel-header">
+                  <h2 id="cat-tx-heading">Upload Volume by Category (TX)</h2>
+                  <span class="muted">Outbound share by package group</span>
+                </div>
+                <div id="category-bars-tx" class="category-bars">
+                  <p class="muted">Loading upload breakdown…</p>
+                </div>
+              </section>
+
+              <section class="panel" aria-labelledby="cat-rx-heading">
+                <div class="panel-header">
+                  <h2 id="cat-rx-heading">Download Volume by Category (RX)</h2>
+                  <span class="muted">Inbound share by package group</span>
+                </div>
+                <div id="category-bars-rx" class="category-bars">
+                  <p class="muted">Loading download breakdown…</p>
+                </div>
+              </section>
+            </div>
 
             <section class="panel">
               <div class="panel-header">
@@ -156,16 +171,16 @@
                 </label>
               </div>
               <div tabindex="0" role="region" aria-labelledby="talkers-heading" class="table-wrapper">
-                <table class="data-table table-talkers">
+                <table id="tbl-talkers" class="data-table sortable-table table-talkers">
                   <caption class="sr-only">Top transmitting and receiving TV packages</caption>
                   <thead>
                     <tr>
-                      <th>Package / UID</th>
-                      <th>Category</th>
-                      <th>TX Trend</th>
-                      <th>TX Bytes</th>
-                      <th>RX Bytes</th>
-                      <th>Standby TX</th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-talkers" command="--sort" aria-description="Sortable">Package / UID<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-talkers" command="--sort" aria-description="Sortable">Category<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col">TX Trend</th>
+                      <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-talkers" command="--sort" aria-description="Sortable">TX Bytes<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-talkers" command="--sort" aria-description="Sortable">RX Bytes<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-talkers" command="--sort" aria-description="Sortable">Standby TX<span class="sort-icon" aria-hidden="true"></span></button></th>
                     </tr>
                   </thead>
                   <tbody id="tbody-talkers">
@@ -189,15 +204,15 @@
                 </label>
               </div>
               <div tabindex="0" role="region" aria-labelledby="sockets-heading" class="table-wrapper">
-                <table class="data-table table-sockets">
+                <table id="tbl-sockets" class="data-table sortable-table table-sockets">
                   <caption class="sr-only">Live outbound sockets attributed by UID and cloud/domain owner</caption>
                   <thead>
                     <tr>
-                      <th>Package / UID</th>
-                      <th>Scope</th>
-                      <th>Owner / Domain</th>
-                      <th>Proto / State</th>
-                      <th>Remote Endpoint</th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-sockets" command="--sort" aria-description="Sortable">Package / UID<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-sockets" command="--sort" aria-description="Sortable">Scope<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-sockets" command="--sort" aria-description="Sortable">Owner / Domain<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-sockets" command="--sort" aria-description="Sortable">Proto / State<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-sockets" command="--sort" aria-description="Sortable">Remote Endpoint<span class="sort-icon" aria-hidden="true"></span></button></th>
                     </tr>
                   </thead>
                   <tbody id="tbody-sockets">
@@ -224,15 +239,15 @@
                 </label>
               </div>
               <div tabindex="0" role="region" aria-labelledby="dns-heading" class="table-wrapper">
-                <table class="data-table table-dns">
+                <table id="tbl-dns" class="data-table sortable-table table-dns">
                   <caption class="sr-only">Queried domains observed via passive DNS logger</caption>
                   <thead>
                     <tr>
-                      <th>Domain</th>
-                      <th>Category</th>
-                      <th>Queries</th>
-                      <th>Resolved IPs</th>
-                      <th>Status</th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-dns" command="--sort" aria-description="Sortable">Domain<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-dns" command="--sort" aria-description="Sortable">Category<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-dns" command="--sort" aria-description="Sortable">Queries<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-dns" command="--sort" aria-description="Sortable">Resolved IPs<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-dns" command="--sort" aria-description="Sortable">Status<span class="sort-icon" aria-hidden="true"></span></button></th>
                     </tr>
                   </thead>
                   <tbody id="tbody-dns">
@@ -253,18 +268,76 @@
                 <span class="muted" id="audit-meta"></span>
               </div>
               <div tabindex="0" role="region" aria-labelledby="audit-heading" class="table-wrapper">
-                <table class="data-table table-audit">
+                <table id="tbl-audit" class="data-table sortable-table table-audit">
                   <caption class="sr-only">Privacy settings and audit findings</caption>
                   <thead>
                     <tr>
-                      <th>Flag</th>
-                      <th>Risk</th>
-                      <th>Value</th>
-                      <th>Note</th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-audit" command="--sort" aria-description="Sortable">Flag<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-audit" command="--sort" aria-description="Sortable">Risk<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-audit" command="--sort" aria-description="Sortable">Value<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col">Note</th>
                     </tr>
                   </thead>
                   <tbody id="tbody-audit">
                     <tr><td colspan="4" class="muted">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Tab 5: Debloat & Tune (Read-Only Recommendations) -->
+        <div role="tabpanel" aria-labelledby="tab-debloat" hidden="until-found">
+          <div class="tab-stack">
+            <section class="panel" aria-labelledby="debloat-heading">
+              <div class="panel-header">
+                <div>
+                  <h2 id="debloat-heading">Debloat, Hardening &amp; Performance Suggestions</h2>
+                  <p class="hint" id="debloat-disclaimer">Read-only advisor: commands are never run automatically against your TV.</p>
+                </div>
+                <div class="trend-controls">
+                  <label class="filter-label">
+                    Action:
+                    <select id="debloat-action-filter" aria-label="Filter debloat recommendations by action">
+                      <option value="">All</option>
+                      <option value="disable">Disable</option>
+                      <option value="enable">Enable</option>
+                      <option value="uninstall">Uninstall</option>
+                      <option value="setting">Setting</option>
+                      <option value="keep">Keep Enabled</option>
+                    </select>
+                  </label>
+                  <label class="filter-label">
+                    Safety:
+                    <select id="debloat-safety-filter" aria-label="Filter debloat recommendations by safety">
+                      <option value="">All</option>
+                      <option value="safe">Safe</option>
+                      <option value="caution">Caution</option>
+                      <option value="keep">Do Not Disable</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div class="debloat-summary" id="debloat-summary" aria-live="polite"></div>
+
+              <div tabindex="0" role="region" aria-labelledby="debloat-heading" class="table-wrapper">
+                <table id="tbl-debloat" class="data-table sortable-table table-debloat">
+                  <caption class="sr-only">Tailored read-only debloat, privacy hardening, and performance tuning suggestions</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Target<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Action<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Safety<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="text"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Impact<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col" data-type="number" aria-sort="descending"><button type="button" commandfor="tbl-debloat" command="--sort" aria-description="Sortable">Status<span class="sort-icon" aria-hidden="true"></span></button></th>
+                      <th scope="col">Why &amp; Live Evidence</th>
+                      <th scope="col">ADB Command &amp; Undo</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-debloat">
+                    <tr><td colspan="7" class="muted">Loading recommendations…</td></tr>
                   </tbody>
                 </table>
               </div>

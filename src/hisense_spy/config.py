@@ -122,6 +122,7 @@ class Settings:
     enable_sqlite: bool = True
     sqlite_path: str = "./data/telemetry.db"
     retention_days: int = 30
+    rollup_retention_days: int = 90
 
     enable_jsonl: bool = False
     jsonl_path: str = "./data/events.jsonl"
@@ -209,6 +210,10 @@ def load_settings(
         sqlite_path=str(get_raw("SQLITE_PATH", defaults.sqlite_path)),
         retention_days=_as_int(
             get_raw("RETENTION_DAYS", defaults.retention_days), defaults.retention_days
+        ),
+        rollup_retention_days=_as_int(
+            get_raw("ROLLUP_RETENTION_DAYS", defaults.rollup_retention_days),
+            defaults.rollup_retention_days,
         ),
         enable_jsonl=_as_bool(
             get_raw("ENABLE_JSONL", defaults.enable_jsonl), defaults.enable_jsonl

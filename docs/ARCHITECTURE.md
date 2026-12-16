@@ -83,7 +83,7 @@ flowchart LR
 | `hisense_spy.collector` | Tiered adaptive polling loop, exponential reconnect backoff, DHCP self-healing re-discovery, and error-isolated fan-out to any list of `TelemetrySink` implementations. | `CollectorEngine` |
 | `hisense_spy.sinks` | Built-in `SqliteSink` + `TelemetryRepository` (WAL mode, rolling retention, IP↔domain joins), `JsonlSink`, and `CallbackSink`. | `TelemetrySink` protocol, `TelemetryRepository` |
 | `hisense_spy.adapters.prometheus` | Optional `TelemetrySink` serving `/metrics` on `:9108` with bounded labels + provisioned Grafana dashboard (`deploy/grafana/`). | `PrometheusSink` |
-| `hisense_spy.adapters.web` | Optional FastAPI REST + SSE backend and zero-build-chain 4-tab responsive HTML/CSS/JS UI on `:8555`. **Never imports `hisense_spy.transport`** (enforced by AST test). | `create_app()`, `LiveEventSink` |
+| `hisense_spy.adapters.web` | Optional FastAPI REST + SSE backend and zero-build-chain 5-tab responsive HTML/CSS/JS UI on `:8555` (including read-only `/api/debloat` advisor). **Never imports `hisense_spy.transport`** (enforced by AST test). | `create_app()`, `LiveEventSink` |
 | `hisense_spy.cli` | Consolidated 2-command CLI: `hisense-spy run` (unified service, also default) and `hisense-spy status` (digest from SQLite or live probe, plus `--discover`, `--json`, `--markdown`). | `main()` |
 
 ---
@@ -137,10 +137,10 @@ SQLite runs in **WAL mode** (`PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_
 | `devices` | Discovered/probed TV hardware & firmware metadata (`device_key PRIMARY KEY`). | Upserted on every slow audit; retained indefinitely. |
 | `uid_catalog` | Linux UID ↔ Android package list + vendor category (`hisense_vidaa`, `mediatek`, `google_tv`, `streaming_app`, etc.). | Upserted on slow audit; retained indefinitely. |
 | `power_samples` | Time-series of ADB reachability, `mWakefulness`, active foreground app, poll latency. | Append-only; pruned after `RETENTION_DAYS` (default 30d). |
-| `netstats_buckets` | Persisted `xt` (1h), `uid` (2h), and `tag` byte + packet counters. | Idempotent upsert on `(section, iface, uid, set_type, tag, bucket_start_epoch)`. |
+| `netstats_buckets` | Persisted `xt` (1h), `uid` (2h), and `tag` byte + packet counters. | Idempotent upsert on `(section, iface, uid, set_type, tag, bucket_start_epoch)`; pruned after `ROLLUP_RETENTION_DAYS` (default 90d). |
 | `traffic_deltas` | Per-UID RX/TX deltas computed between polls, tagged with `wakefulness` and `is_standby_leak`. | Append-only; pruned after `RETENTION_DAYS`. |
 | `socket_observations` | Enriched `/proc/net/*` snapshots (UID, scope, remote IP/port, rDNS). | Append-only; pruned after `RETENTION_DAYS`. |
-| `privacy_audits` | Full scrubbed `PrivacyAuditReport` JSON snapshots. | Append-only on slow audit. |
+| `privacy_audits` | Full scrubbed `PrivacyAuditReport` JSON snapshots. | Append-only on slow audit; pruned after `ROLLUP_RETENTION_DAYS` (always preserving the latest row). |
 | `dns_events` | Passive UDP DNS queries and resolved IPs (`domain`, `domain_category`, `resolved_ip`, `status`). | Append-only; pruned after `RETENTION_DAYS`. Joined against `socket_observations.remote_ip` on read in `TelemetryRepository.get_active_sockets()`. |
 
 ---

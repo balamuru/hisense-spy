@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS netstats_buckets (
     PRIMARY KEY (section, iface, uid, set_type, tag, bucket_start_epoch)
 );
 CREATE INDEX IF NOT EXISTS idx_netstats_uid_start ON netstats_buckets(uid, bucket_start_epoch);
+CREATE INDEX IF NOT EXISTS idx_netstats_section_start ON netstats_buckets(section, bucket_start_epoch);
 
 CREATE TABLE IF NOT EXISTS traffic_deltas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,13 +133,39 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def collapse_standby_intervals(power_history: list[dict[str, Any]]) -> list[list[float]]:
+    """Collapse raw power_samples rows into compact [start_ts, end_ts] TV-Asleep intervals."""
+    intervals: list[list[float]] = []
+    in_standby_start: float | None = None
+    for sample in power_history:
+        ts = float(sample.get("ts") or 0.0)
+        wake = sample.get("wakefulness")
+        asleep = bool(wake and wake != "Awake")
+        if asleep and in_standby_start is None:
+            in_standby_start = ts
+        elif not asleep and in_standby_start is not None:
+            intervals.append([in_standby_start, ts])
+            in_standby_start = None
+    if in_standby_start is not None and power_history:
+        last_ts = float(power_history[-1].get("ts") or in_standby_start)
+        intervals.append([in_standby_start, max(last_ts, in_standby_start)])
+    return intervals
+
+
 class SqliteSink:
     """Persists telemetry snapshots and audits into a WAL-mode SQLite database."""
 
-    def __init__(self, path: Path | str, *, retention_days: int = 30) -> None:
+    def __init__(
+        self,
+        path: Path | str,
+        *,
+        retention_days: int = 30,
+        rollup_retention_days: int = 90,
+    ) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.retention_days = retention_days
+        self.rollup_retention_days = rollup_retention_days
         self._lock = threading.Lock()
         self._conn = _connect(self.path)
         with self._lock:
@@ -292,7 +319,9 @@ class SqliteSink:
             self._conn.commit()
 
         # Opportunistically prune once per hour
-        if self.retention_days > 0 and (snapshot.timestamp - self._last_prune) >= 3600:
+        if (self.retention_days > 0 or self.rollup_retention_days > 0) and (
+            snapshot.timestamp - self._last_prune
+        ) >= 3600:
             self.prune_old_data(now=snapshot.timestamp)
 
     def on_audit(self, report: PrivacyAuditReport) -> None:
@@ -359,18 +388,48 @@ class SqliteSink:
             )
             self._conn.commit()
 
-    def prune_old_data(self, *, now: float | None = None, retention_days: int | None = None) -> dict[str, int]:
-        """Delete raw samples older than retention_days while preserving uid_catalog."""
+    def prune_old_data(
+        self,
+        *,
+        now: float | None = None,
+        retention_days: int | None = None,
+        rollup_retention_days: int | None = None,
+    ) -> dict[str, int]:
+        """Delete raw samples older than retention_days and rollups/audits older than rollup_retention_days.
+
+        Preserves uid_catalog, devices, and at least the most recent privacy_audits row.
+        """
         days = self.retention_days if retention_days is None else retention_days
-        if days <= 0:
+        rollup_days = (
+            self.rollup_retention_days if rollup_retention_days is None else rollup_retention_days
+        )
+        if days <= 0 and rollup_days <= 0:
             return {}
         ref = time.time() if now is None else now
-        cutoff = ref - (days * 86400)
         deleted: dict[str, int] = {}
         with self._lock:
-            for table in ("power_samples", "traffic_deltas", "socket_observations", "dns_events"):
-                cur = self._conn.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))
-                deleted[table] = cur.rowcount
+            if days > 0:
+                cutoff = ref - (days * 86400)
+                for table in ("power_samples", "traffic_deltas", "socket_observations", "dns_events"):
+                    cur = self._conn.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))
+                    deleted[table] = cur.rowcount
+            if rollup_days > 0:
+                rollup_cutoff = ref - (rollup_days * 86400)
+                cur = self._conn.execute(
+                    "DELETE FROM netstats_buckets WHERE bucket_start_epoch < ?",
+                    (int(rollup_cutoff),),
+                )
+                deleted["netstats_buckets"] = cur.rowcount
+                # Keep at least the single most recent privacy audit so the UI always has latest posture
+                cur = self._conn.execute(
+                    """
+                    DELETE FROM privacy_audits
+                    WHERE ts < ?
+                      AND id NOT IN (SELECT id FROM privacy_audits ORDER BY ts DESC LIMIT 1)
+                    """,
+                    (rollup_cutoff,),
+                )
+                deleted["privacy_audits"] = cur.rowcount
             self._conn.commit()
             self._last_prune = ref
         return deleted
@@ -411,6 +470,32 @@ class TelemetryRepository:
         try:
             rows = conn.execute("SELECT * FROM devices ORDER BY last_seen_ts DESC").fetchall()
             return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_installed_packages(self) -> list[dict[str, Any]]:
+        """Return installed package names expanded from uid_catalog."""
+        conn = self._open()
+        try:
+            rows = conn.execute(
+                "SELECT uid, primary_label, category, packages_json FROM uid_catalog ORDER BY uid ASC"
+            ).fetchall()
+            result: list[dict[str, Any]] = []
+            for r in rows:
+                try:
+                    pkgs = json.loads(r["packages_json"] or "[]")
+                except json.JSONDecodeError:
+                    pkgs = []
+                for pkg in pkgs:
+                    result.append(
+                        {
+                            "package": str(pkg),
+                            "uid": int(r["uid"]),
+                            "category": str(r["category"]),
+                            "primary_label": str(r["primary_label"]),
+                        }
+                    )
+            return result
         finally:
             conn.close()
 

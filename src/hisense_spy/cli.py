@@ -92,7 +92,11 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     sinks: list[TelemetrySink] = []
     sqlite_sink: SqliteSink | None = None
     if settings.enable_sqlite:
-        sqlite_sink = SqliteSink(settings.sqlite_path, retention_days=settings.retention_days)
+        sqlite_sink = SqliteSink(
+            settings.sqlite_path,
+            retention_days=settings.retention_days,
+            rollup_retention_days=settings.rollup_retention_days,
+        )
         sinks.append(sqlite_sink)
     if settings.enable_jsonl:
         sinks.append(JsonlSink(settings.jsonl_path))

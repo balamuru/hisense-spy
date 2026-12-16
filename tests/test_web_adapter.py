@@ -37,14 +37,19 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
     app = create_app(sqlite_path=db_path, live_sink=bus)
     client = TestClient(app)
 
-    # HTML index includes 4-tab accessible structure
+    # HTML index includes 5-tab accessible structure
     r_idx = client.get("/")
     assert r_idx.status_code == 200
     assert "hisense-spy" in r_idx.text
     assert 'role="tablist"' in r_idx.text
-    assert r_idx.text.count('role="tab"') == 4
-    assert r_idx.text.count('role="tabpanel"') == 4
+    assert r_idx.text.count('role="tab"') == 5
+    assert r_idx.text.count('role="tabpanel"') == 5
     assert 'hidden="until-found"' in r_idx.text
+    assert 'id="category-bars-tx"' in r_idx.text
+    assert 'id="category-bars-rx"' in r_idx.text
+    assert 'id="tbl-debloat"' in r_idx.text
+    assert 'command="--sort"' in r_idx.text
+    assert 'role="status"' in r_idx.text
 
     # Guard against CSS Grid stretching hidden="until-found" panels over active tabs
     r_css = client.get("/static/styles.css")
@@ -60,6 +65,7 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
         "/api/standby-leaks",
         "/api/sockets",
         "/api/audit",
+        "/api/debloat",
     ):
         resp = client.get(path)
         assert resp.status_code == 200, f"{path} failed: {resp.text}"
@@ -74,6 +80,14 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
 
     sockets = client.get("/api/sockets").json()["items"]
     assert any(s["scope"] == "dns_bypass" for s in sockets)
+
+    debloat = client.get("/api/debloat").json()
+    assert debloat["summary"]["actionable"] > 0
+    assert any(i["action"] == "disable" for i in debloat["items"])
+    assert any(i["action"] == "enable" for i in debloat["items"])
+    assert any(i["action"] == "uninstall" for i in debloat["items"])
+    assert any(i["action"] == "setting" for i in debloat["items"])
+    assert any(i["action"] == "keep" for i in debloat["items"])
 
 
 def test_sse_stream_emits_snapshot_event(tmp_path: Path) -> None:
