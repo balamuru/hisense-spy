@@ -1,12 +1,16 @@
-"""Live LAN ADB transport with read-only allowlist, reconnect, and persistent key support."""
+"""Live LAN ADB transport with read-only allowlist, deadlock-proof timeouts, and reconnect recovery."""
 
 from __future__ import annotations
 
+import logging
 import os
+import signal
 import subprocess
 from pathlib import Path
 
 from hisense_spy.transport.base import TransportError, validate_readonly_command
+
+logger = logging.getLogger(__name__)
 
 
 class AdbTransport:
@@ -26,6 +30,8 @@ class AdbTransport:
         self.timeout_sec = timeout_sec
         self.keys_dir = keys_dir
         self._connected = False
+        self._server_started = False
+        self._consecutive_timeouts = 0
 
     @property
     def serial(self) -> str:
@@ -49,22 +55,120 @@ class AdbTransport:
                 env["ADB_VENDOR_KEYS"] = str(keys_path / "adbkey")
         return env
 
-    def _run_adb(self, args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+    @staticmethod
+    def _terminate_proc_group(proc: subprocess.Popen[str]) -> None:
+        """Kill the entire process group so forked descendants cannot hold pipes open."""
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    def _run_detached_control(self, args: list[str], *, timeout: float = 5.0) -> None:
+        """Run an adb daemon lifecycle command (start-server / kill-server / disconnect) with DEVNULL.
+
+        Using DEVNULL prevents a newly forked `adb fork-server server` daemon from inheriting
+        Python capture pipes (which otherwise causes subprocess.communicate() to hang forever).
+        """
         cmd = [self.adb_binary, *args]
         try:
-            return subprocess.run(
+            proc = subprocess.Popen(
                 cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout or self.timeout_sec,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 env=self._build_env(),
-                check=False,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except FileNotFoundError:
+            return
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self._terminate_proc_group(proc)
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def _ensure_server_started(self) -> None:
+        if self._server_started:
+            return
+        self._run_detached_control(["start-server"], timeout=max(5.0, self.timeout_sec))
+        self._server_started = True
+
+    def _recover_after_timeout(self) -> None:
+        """Clear wedged TCP transport state (and recycle adb daemon after 3 consecutive timeouts)."""
+        self._connected = False
+        self._consecutive_timeouts += 1
+        if self._consecutive_timeouts >= 3:
+            logger.warning(
+                "Recycling adb server after %d consecutive timeouts on %s",
+                self._consecutive_timeouts,
+                self.serial,
+            )
+            self._run_detached_control(["kill-server"], timeout=5.0)
+            self._server_started = False
+            self._consecutive_timeouts = 0
+        else:
+            self._run_detached_control(["disconnect", self.serial], timeout=3.0)
+
+    def _run_adb(
+        self,
+        args: list[str],
+        timeout: float | None = None,
+        *,
+        ensure_server: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        if ensure_server:
+            self._ensure_server_started()
+        cmd = [self.adb_binary, *args]
+        effective_timeout = timeout or self.timeout_sec
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=self._build_env(),
+                start_new_session=True,
+                close_fds=True,
             )
         except FileNotFoundError as exc:
             raise TransportError(f"ADB binary not found: {self.adb_binary}") from exc
+
+        try:
+            stdout, stderr = proc.communicate(timeout=effective_timeout)
         except subprocess.TimeoutExpired as exc:
-            self._connected = False
-            raise TransportError(f"ADB command timed out after {timeout or self.timeout_sec}s: {args}") from exc
+            self._terminate_proc_group(proc)
+            # Bounded drain only: never hang if a grandchild somehow escaped process group
+            try:
+                proc.communicate(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                for pipe in (proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
+            self._recover_after_timeout()
+            raise TransportError(
+                f"ADB command timed out after {effective_timeout}s: {args}"
+            ) from exc
+
+        self._consecutive_timeouts = 0
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=proc.returncode if proc.returncode is not None else 1,
+            stdout=stdout or "",
+            stderr=stderr or "",
+        )
 
     def connect(self) -> bool:
         """Connect to the TV over ADB TCP and confirm authorized device state."""
@@ -85,7 +189,7 @@ class AdbTransport:
         return self._connected
 
     def disconnect(self) -> None:
-        self._run_adb(["disconnect", self.serial])
+        self._run_detached_control(["disconnect", self.serial], timeout=3.0)
         self._connected = False
 
     def is_connected(self) -> bool:

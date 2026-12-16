@@ -98,3 +98,30 @@ def test_adaptive_standby_poll_interval() -> None:
         assert engine.next_poll_interval(asleep_snap) == 180.0
     finally:
         engine.close()
+
+
+def test_run_forever_recovers_from_unexpected_exception() -> None:
+    transport = ReplayTransport.from_fixture_dir(FIXTURES)
+    settings = Settings(poll_fast_sec=0.01, poll_standby_sec=0.01, enable_rdns=False)
+    seen: list[TelemetrySnapshot] = []
+    engine = CollectorEngine(transport, settings, sinks=[CallbackSink(on_snapshot_cb=seen.append)])
+
+    original_collect = engine.collect_once
+    calls = {"n": 0}
+
+    def flaky_collect():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("simulated parser crash")
+        return original_collect(include_slow=False, now=200.0)
+
+    engine.collect_once = flaky_collect  # type: ignore[method-assign]
+    try:
+        engine.run_forever(max_ticks=2)
+        assert len(seen) == 2
+        assert seen[0].adb_connected is False
+        assert "RuntimeError" in seen[0].error
+        assert seen[1].adb_connected is True
+        assert engine.last_tick_monotonic is not None
+    finally:
+        engine.close()

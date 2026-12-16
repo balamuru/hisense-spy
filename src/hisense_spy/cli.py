@@ -164,11 +164,13 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
             import uvicorn
             from hisense_spy.adapters.web.app import create_app
 
+            stale_after = max(600.0, settings.poll_standby_sec * 4.0)
             app = create_app(
                 sqlite_path=settings.sqlite_path,
                 collector=engine,
                 action_executor=action_executor,
                 actions_pin=settings.tv_actions_pin,
+                stale_after_sec=stale_after,
             )
             config = uvicorn.Config(
                 app,

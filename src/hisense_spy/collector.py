@@ -84,6 +84,11 @@ class CollectorEngine:
         self._stop_event = threading.Event()
         self._latest_snapshot: TelemetrySnapshot | None = None
         self._latest_audit: PrivacyAuditReport | None = None
+        self._last_tick_monotonic: float | None = None
+
+    @property
+    def last_tick_monotonic(self) -> float | None:
+        return self._last_tick_monotonic
 
     @property
     def latest_snapshot(self) -> TelemetrySnapshot | None:
@@ -360,6 +365,8 @@ class CollectorEngine:
             )
             self._dispatch_snapshot(snapshot)
             return snapshot
+        finally:
+            self._last_tick_monotonic = time.monotonic()
 
     def next_poll_interval(self, snapshot: TelemetrySnapshot | None = None) -> float:
         """Return poll interval: gentler cadence while TV is Asleep/Dozing."""
@@ -376,7 +383,22 @@ class CollectorEngine:
         ticks = 0
         self._stop_event.clear()
         while not self._stop_event.is_set():
-            snap = self.collect_once()
+            snap: TelemetrySnapshot | None = None
+            try:
+                snap = self.collect_once()
+            except Exception as exc:
+                logger.exception("Unexpected error during collector poll cycle; recovering")
+                self._last_tick_monotonic = time.monotonic()
+                snap = TelemetrySnapshot(
+                    timestamp=time.time(),
+                    tv_host=self._active_tv_host,
+                    adb_connected=False,
+                    error=f"Unexpected collector error: {type(exc).__name__}: {exc}",
+                )
+                try:
+                    self._dispatch_snapshot(snap)
+                except Exception:
+                    logger.exception("Failed dispatching error snapshot")
             ticks += 1
             if max_ticks is not None and ticks >= max_ticks:
                 break

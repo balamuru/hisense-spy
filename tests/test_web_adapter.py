@@ -151,6 +151,33 @@ def test_debloat_action_endpoint_with_opt_in_executor_and_pin(tmp_path: Path) ->
     assert "plan" in body
 
 
+def test_health_endpoint_returns_503_when_collector_stalls(tmp_path: Path) -> None:
+    import time
+
+    db_path = tmp_path / "stall_test.db"
+    bus = _seed_db(db_path)
+
+    class _FakeCollector:
+        def __init__(self, last_tick: float) -> None:
+            self.last_tick_monotonic = last_tick
+
+        def add_sink(self, _sink) -> None:
+            pass
+
+    fresh = _FakeCollector(time.monotonic())
+    app_ok = create_app(sqlite_path=db_path, collector=fresh, live_sink=bus, stale_after_sec=60.0)
+    r_ok = TestClient(app_ok).get("/api/health")
+    assert r_ok.status_code == 200
+    assert r_ok.json()["status"] == "ok"
+    assert r_ok.json()["poll_age_sec"] is not None
+
+    stalled = _FakeCollector(time.monotonic() - 120.0)
+    app_stalled = create_app(sqlite_path=db_path, collector=stalled, live_sink=bus, stale_after_sec=60.0)
+    r_stalled = TestClient(app_stalled).get("/api/health")
+    assert r_stalled.status_code == 503
+    assert r_stalled.json()["status"] == "stalled"
+
+
 def test_sse_stream_emits_snapshot_event(tmp_path: Path) -> None:
     db_path = tmp_path / "sse_test.db"
     bus = _seed_db(db_path)

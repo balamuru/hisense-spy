@@ -11,11 +11,12 @@ import asyncio
 import hmac
 import json
 import threading
+import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -118,6 +119,7 @@ def create_app(
     live_sink: LiveEventSink | None = None,
     action_executor: Any = None,
     actions_pin: str = "",
+    stale_after_sec: float = 720.0,
 ) -> FastAPI:
     """Create the FastAPI application backed by TelemetryRepository (SQLite)."""
     repo = TelemetryRepository(sqlite_path)
@@ -130,6 +132,7 @@ def create_app(
     app.state.live_sink = bus
     app.state.action_executor = action_executor
     expected_pin = actions_pin.strip()
+    started_mono = time.monotonic()
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -139,16 +142,29 @@ def create_app(
         return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/api/health")
-    def api_health() -> dict[str, Any]:
+    def api_health() -> Any:
         latest = repo.get_latest_status()
+        poll_age_sec: float | None = None
+        is_stalled = False
+        if collector is not None and stale_after_sec > 0:
+            last_mono = getattr(collector, "last_tick_monotonic", None)
+            ref_mono = last_mono if last_mono is not None else started_mono
+            poll_age_sec = round(max(0.0, time.monotonic() - float(ref_mono)), 1)
+            is_stalled = poll_age_sec > stale_after_sec
+
         if latest is None:
-            return {
-                "status": "initializing",
+            payload: dict[str, Any] = {
+                "status": "stalled" if is_stalled else "initializing",
                 "adb_connected": False,
                 "wakefulness": "Unknown",
+                "poll_age_sec": poll_age_sec,
             }
-        return {
-            "status": "ok" if latest["adb_connected"] else "degraded",
+            if is_stalled:
+                return JSONResponse(status_code=503, content=payload)
+            return payload
+
+        payload = {
+            "status": "stalled" if is_stalled else ("ok" if latest["adb_connected"] else "degraded"),
             "adb_connected": bool(latest["adb_connected"]),
             "cast_reachable": None
             if latest["cast_reachable"] is None
@@ -156,9 +172,13 @@ def create_app(
             "wakefulness": latest["wakefulness"],
             "active_package": latest["active_package"],
             "last_poll_ts": latest["ts"],
+            "poll_age_sec": poll_age_sec,
             "poll_duration_ms": latest["poll_duration_ms"],
             "error": latest["error"],
         }
+        if is_stalled:
+            return JSONResponse(status_code=503, content=payload)
+        return payload
 
     @app.get("/api/overview")
     def api_overview(hours: float = Query(default=24.0, ge=1.0, le=720.0)) -> dict[str, Any]:

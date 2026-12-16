@@ -75,3 +75,32 @@ def test_mutating_commands_raise_readonly_violation(cmd: str) -> None:
 def test_shell_metacharacter_injection_blocked(cmd: str) -> None:
     with pytest.raises(ReadOnlyViolationError):
         validate_readonly_command(cmd)
+
+
+def test_adb_timeout_kills_process_group_and_never_hangs_on_forked_child(tmp_path) -> None:
+    """Guard against adb fork-server holding stdout/stderr pipes open past timeout."""
+    import os
+    import stat
+    import time
+    from hisense_spy.transport.adb import AdbTransport
+    from hisense_spy.transport.base import TransportError
+
+    fake_adb = tmp_path / "fake_adb.sh"
+    fake_adb.write_text(
+        "#!/bin/sh\n"
+        "if [ \"$1\" = \"start-server\" ] || [ \"$1\" = \"disconnect\" ] || [ \"$1\" = \"kill-server\" ]; then\n"
+        "  exit 0\n"
+        "fi\n"
+        "sleep 30 &\n"
+        "sleep 30\n",
+        encoding="utf-8",
+    )
+    os.chmod(fake_adb, stat.S_IRWXU)
+
+    t = AdbTransport(host="192.168.1.120", adb_binary=str(fake_adb), timeout_sec=0.25)
+    t0 = time.monotonic()
+    with pytest.raises(TransportError, match="timed out"):
+        t._run_adb(["devices"], timeout=0.25)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 3.0, f"AdbTransport hung for {elapsed:.2f}s waiting on child pipe!"
+    assert t._consecutive_timeouts == 1
