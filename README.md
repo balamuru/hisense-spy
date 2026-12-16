@@ -26,6 +26,8 @@ Built around a **zero-dependency Python core library** with pluggable sinks and 
 
 ## Architecture
 
+See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for the full deep-dive architecture, data-flow diagrams, Android 12 SELinux mechanics, SQLite schema, adaptive polling state machine, and extension cookbook.
+
 ```text
 Hisense Smart Google TV (LAN ADB :5555 + Cast :8008)
         │  Read-only allowlist (adaptive 60s awake / 180s standby / 1800s slow audit)
@@ -61,45 +63,79 @@ Hisense Smart Google TV (LAN ADB :5555 + Cast :8008)
 
 ## Fresh Machine Setup — Option A: Docker / Raspberry Pi (Recommended)
 
-Requires only **Docker + Docker Compose** (`adb` and Python are bundled inside the multi-arch `linux/amd64` + `linux/arm64` image).
+Requires only **Docker + Docker Compose** (`adb` and Python are bundled inside the multi-arch `linux/amd64` + `linux/arm64` image `vinaybalamuru/hisense-spy:latest`).
 
-### 1. Clone the Repo
+### What Files You Need on a Deployment Host (e.g., Raspberry Pi)
+You **do not** need the full source tree or `docker-compose.local-build.yml` on a Raspberry Pi (that override file is only for building from local source on a dev machine).
+
+- **Minimal setup (Web UI + Prometheus `/metrics`):**
+  - `docker-compose.yml`
+  - `manage.sh`
+  - `data/` (created below)
+  - `.env` (optional — needed on Rootless Docker for `DOCKER_USER=0:0`, or bridge mode for `TV_HOST=<ip>`)
+- **If also running Grafana (`./manage.sh grafana`):** also include `deploy/grafana/`.
+- **Simplest approach:** just `git clone` the repo (you get everything cleanly and can `git pull` updates).
+
+### 1. Get the Files
 ```bash
 git clone https://github.com/<your-user>/hisense-spy.git
 cd hisense-spy
 ```
 
-### 2. Create the Persistent Data Mount (Important!)
-Create `./data/.android` **before** the first container start so it is owned by your non-root host user (`UID 1000`, matching `USER hisense` inside the container) rather than `root`:
+### 2. Create the Persistent Data Directory (Before First Start!)
+Create `./data/.android` **before** starting the container so it is owned by your host user rather than `root:root`:
 ```bash
 mkdir -p ./data/.android
 ```
-*(If your host runs **Rootless Docker** and you use `docker compose` directly instead of `./manage.sh`, also add `DOCKER_USER=0:0` to `.env` — `./manage.sh` detects Rootless Docker automatically. If you already authorized this TV from another machine, copy `~/.android/adbkey*` into `./data/.android/` with `chmod 600 ./data/.android/adbkey` to skip re-pairing.)*
+*(Optional — skip TV re-pairing: if you already authorized your TV from another machine, copy `~/.android/adbkey` and `~/.android/adbkey.pub` into `./data/.android/` and run `chmod 600 ./data/.android/adbkey`.)*
 
-### 3. Configure TV Discovery for Docker
-Because Docker's default bridge network isolates LAN SSDP multicast (`239.255.255.250:1900`), pick **one** on a fresh machine:
-- **Simple (works on Linux, Raspberry Pi, macOS, Windows, and with Grafana):** Create a 1-line `.env` with your TV's LAN IP:
-  ```bash
-  echo "TV_HOST=192.168.1.120" > .env
-  ```
-- **Zero-IP SSDP auto-discovery (Linux / Raspberry Pi only):** Uncomment `network_mode: host` (and remove `ports:`) in `docker-compose.yml` so `TV_HOST=auto` discovers the TV over LAN multicast and self-heals across DHCP renewals.
+### 3. Create `.env` Only If Needed for Your Host
+Check the two cases below:
+- **Rootless Docker host (e.g., Raspberry Pi running rootless Docker):**
+  - `./manage.sh` auto-detects Rootless Docker and sets `DOCKER_USER=0:0` automatically.
+  - If you plan to run `docker compose up -d` **directly** (without `./manage.sh`), add `DOCKER_USER=0:0` to `.env`:
+    ```bash
+    echo "DOCKER_USER=0:0" >> .env
+    ```
+- **TV IP discovery inside Docker:**
+  - Because Docker's default bridge network isolates LAN SSDP multicast (`239.255.255.250:1900`), on a brand-new machine pick **one**:
+    - **Recommended (works on Linux, Pi, macOS, Windows, and with Grafana):** Put your TV's LAN IP in `.env`:
+      ```bash
+      echo "TV_HOST=192.168.1.120" >> .env
+      ```
+      *(Or copy an existing `./data/device_state.json` from another machine.)*
+    - **Zero-IP SSDP auto-discovery (Linux / Raspberry Pi only):** Uncomment `network_mode: host` (and comment out `ports:`) in `docker-compose.yml` so `TV_HOST=auto` discovers the TV over LAN multicast and self-heals across DHCP renewals.
 
-### 4. Start the Stack
-Use `./manage.sh` (interactive menu or shortcuts) or `docker compose` directly:
+### 4. Start, Update, and Stop the Stack
+`docker-compose.yml` sets **`pull_policy: always`**, so every start automatically pulls the newest `vinaybalamuru/hisense-spy:latest` image from Docker Hub before starting/recreating the container:
+
 ```bash
+# Option 1: Interactive management console (auto-handles Rootless Docker & ADB key sync)
 ./manage.sh           # Interactive 6-option menu
-./manage.sh start     # Pull & start vinaybalamuru/hisense-spy:latest (:8555, :9108)
-./manage.sh grafana   # Pull & start + Prometheus (:9090) & Grafana (:3000)
-./manage.sh build     # Build & start local source changes (docker-compose.local-build.yml)
-./manage.sh stop      # Stop stack
+./manage.sh start     # Pull latest & start (:8555 Web UI, :9108 /metrics)
+./manage.sh grafana   # Pull latest & start + Prometheus (:9090) & Grafana (:3000)
+./manage.sh stop      # Stop all containers
 ./manage.sh logs      # Tail logs
 ./manage.sh status    # Container status + TV actionable digest
-```
-*(Direct Compose equivalents: `docker compose pull && docker compose up -d`, or `docker compose --profile grafana up -d`.)*
 
-- **Web Dashboard & Digest UI:** `http://<host-ip>:8555/` *(includes `1h / 8h / 24h / 7d` window selector and `.md`/`.json` export)*
+# Option 2: Direct Docker Compose commands
+docker compose up -d                      # Pull latest & start lean stack
+docker compose --profile grafana up -d    # Pull latest & start + Prometheus & Grafana
+docker compose --profile grafana down     # Stop stack
+```
+
+### 5. Local Development Build Override (Dev Machine Only)
+To build and run uncommitted local changes instead of pulling Docker Hub, layer `docker-compose.local-build.yml` (which overrides with `pull_policy: build`):
+```bash
+./manage.sh build
+# or directly:
+docker compose -f docker-compose.yml -f docker-compose.local-build.yml up --build -d
+```
+
+### 6. Endpoints
+- **Web Dashboard & Digest UI:** `http://<host-ip>:8555/` *(4 tabs: Alerts & Standby, Trends & Graphs, Sockets & DNS, Privacy Audit; `1h / 8h / 24h / 7d` window selector; `.md`/`.json` export)*
 - **Prometheus Metrics:** `http://<host-ip>:9108/metrics`
-- **Grafana (`grafana` profile):** `http://<host-ip>:3000/` *(default `admin` / `hisense-spy`; override via `GRAFANA_ADMIN_PASSWORD` in `.env`)*
+- **Grafana (`grafana` profile):** `http://<host-ip>:3000/` *(default `admin` / `hisense-spy`; opens directly to the pre-provisioned Hisense TV dashboard; set `GRAFANA_ADMIN_PASSWORD` and `GRAFANA_ROOT_URL=http://<host-ip>:3000` in `.env` if needed)*
 
 ---
 
@@ -240,6 +276,7 @@ hisense-spy/
 │   └── adapters/
 │       ├── prometheus.py           # Optional Prometheus /metrics exporter
 │       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
+├── docs/ARCHITECTURE.md            # Detailed architecture, data flow, schema & extension guide
 ├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
 ├── tests/                          # 75 offline pytest assertions + scrubbed TV fixtures
 ├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules

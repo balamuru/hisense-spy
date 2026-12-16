@@ -24,6 +24,7 @@ def test_dockerfile_meets_pi_and_security_requirements() -> None:
 def test_compose_validates_dockerhub_local_build_and_grafana_profiles() -> None:
     compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "vinaybalamuru/hisense-spy" in compose_text
+    assert "pull_policy: always" in compose_text
     assert 'user: "${DOCKER_USER:-1000:1000}"' in compose_text
     assert "./data:/data" in compose_text
     assert 'profiles: ["grafana"]' in compose_text

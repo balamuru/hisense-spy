@@ -1,6 +1,7 @@
 services:
   hisense-spy:
     image: ${HISENSE_SPY_IMAGE:-vinaybalamuru/hisense-spy}:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: hisense-spy
     # Standard Docker uses 1000:1000 (non-root `hisense`).
     # Rootless Docker maps your host user to container 0:0 (auto-detected by manage.sh, or set DOCKER_USER=0:0 in .env).
