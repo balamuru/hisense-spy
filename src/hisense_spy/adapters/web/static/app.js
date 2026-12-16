@@ -512,16 +512,21 @@ async function refreshAll() {
     tbSockets.innerHTML = sockets.items
       .slice(0, 60)
       .map((s) => {
-        const ownerParts = [];
-        if (s.matched_domain) ownerParts.push(s.matched_domain);
-        if (s.ip_owner) ownerParts.push(s.ip_owner);
-        else if (s.rdns) ownerParts.push(s.rdns);
-        const ownerText = ownerParts.join(" · ") || "—";
+        const domain = s.matched_domain || s.rdns || "";
+        const owner = s.ip_owner || "";
+        const sortKey = [domain, owner].filter(Boolean).join(" ") || "—";
+        const domainHtml = domain
+          ? `<div>${escapeHtml(domain)}</div>${
+              owner && owner !== "External WAN"
+                ? `<div class="muted">${escapeHtml(owner)}</div>`
+                : ""
+            }`
+          : escapeHtml(owner || "—");
         const pkgLabel = s.primary_label || `uid_${s.uid}`;
         return `<tr>
           <th data-value="${escapeHtml(pkgLabel)}">${escapeHtml(pkgLabel)} <span class="muted mono">(${s.uid})</span></th>
           <td data-value="${escapeHtml(s.scope)}"><span class="badge badge-${escapeHtml(s.scope)}">${escapeHtml(s.scope)}</span></td>
-          <td class="mono" data-value="${escapeHtml(ownerText)}">${escapeHtml(ownerText)}</td>
+          <td class="mono" data-value="${escapeHtml(sortKey)}">${domainHtml}</td>
           <td class="mono" data-value="${escapeHtml(s.proto)} ${escapeHtml(s.state)}">${escapeHtml(s.proto)} ${escapeHtml(s.state)}</td>
           <td class="mono muted" data-value="${escapeHtml(s.remote_ip)}:${s.remote_port}">${escapeHtml(s.remote_ip)}:${s.remote_port}</td>
         </tr>`;

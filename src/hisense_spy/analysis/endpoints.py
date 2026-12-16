@@ -17,6 +17,19 @@ _KNOWN_CIDR_OWNERS: tuple[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, s
     (ipaddress.ip_network("8.8.4.0/24"), "Google Public DNS"),
     (ipaddress.ip_network("1.1.1.0/24"), "Cloudflare DNS"),
     (ipaddress.ip_network("9.9.9.0/24"), "Quad9 DNS"),
+    (ipaddress.ip_network("142.250.0.0/15"), "Google"),
+    (ipaddress.ip_network("172.217.0.0/16"), "Google"),
+    (ipaddress.ip_network("216.58.192.0/19"), "Google"),
+    (ipaddress.ip_network("34.0.0.0/9"), "Google Cloud"),
+    (ipaddress.ip_network("35.184.0.0/13"), "Google Cloud"),
+    (ipaddress.ip_network("104.16.0.0/13"), "Cloudflare"),
+    (ipaddress.ip_network("172.64.0.0/13"), "Cloudflare"),
+    (ipaddress.ip_network("151.101.0.0/16"), "Fastly"),
+    (ipaddress.ip_network("199.232.0.0/16"), "Fastly"),
+    (ipaddress.ip_network("23.246.0.0/18"), "Netflix OCA"),
+    (ipaddress.ip_network("45.57.0.0/17"), "Netflix OCA"),
+    (ipaddress.ip_network("198.38.96.0/19"), "Netflix OCA"),
+    (ipaddress.ip_network("198.45.48.0/20"), "Netflix OCA"),
     (ipaddress.ip_network("2001:4860:4860::/48"), "Google Public DNS"),
     (ipaddress.ip_network("2001:4860::/32"), "Google"),
     (ipaddress.ip_network("2607:f8b0::/32"), "Google"),
@@ -33,15 +46,21 @@ _KNOWN_CIDR_OWNERS: tuple[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, s
 
 _RDNS_OWNER_HINTS: tuple[tuple[str, str], ...] = (
     ("1e100.net", "Google"),
+    ("googlevideo.com", "Google / YouTube"),
     ("dns.google", "Google Public DNS"),
     ("googleusercontent.com", "Google Cloud"),
     ("amazonaws.com", "AWS"),
     ("cloudfront.net", "AWS CloudFront"),
+    ("a2z.com", "Amazon"),
     ("akamaitechnologies.com", "Akamai"),
     ("fastly.net", "Fastly"),
     ("cloudflare", "Cloudflare"),
     ("netflix.com", "Netflix"),
     ("nflxvideo.net", "Netflix"),
+    ("apple.com", "Apple"),
+    ("icloud.com", "Apple iCloud"),
+    ("tubi.tv", "Tubi"),
+    ("pluto.tv", "Pluto TV"),
     ("vidaa", "Hisense / VIDAA"),
     ("hisense", "Hisense"),
     ("samba.tv", "Samba TV (ACR)"),
@@ -118,7 +137,7 @@ class RdnsResolver:
         self.ttl_sec = ttl_sec
         self._cache: dict[str, tuple[str, float]] = {}
         self._lock = threading.Lock()
-        self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="rdns")
+        self._executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="rdns")
 
     def lookup(self, ip_str: str) -> str:
         if not self.enabled or not is_public_ip(ip_str):
