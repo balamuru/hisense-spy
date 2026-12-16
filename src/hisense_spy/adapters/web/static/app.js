@@ -13,6 +13,127 @@ function fmtBytes(n) {
   return `${num} B`;
 }
 
+function fmtCount(n) {
+  const num = Number(n || 0);
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  return `${Math.round(num)}`;
+}
+
+function fmtHour(epochSec) {
+  const d = new Date(Number(epochSec) * 1000);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function renderInlineSparkline(values) {
+  if (!values || values.length < 2) return '<span class="muted">—</span>';
+  const max = Math.max(...values, 1);
+  const w = 72;
+  const h = 18;
+  const pts = values
+    .map((v, idx) => {
+      const x = (idx / (values.length - 1)) * (w - 2) + 1;
+      const y = h - 2 - (Number(v || 0) / max) * (h - 4);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return `<svg class="spark-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+    <polyline fill="none" stroke="var(--accent)" stroke-width="1.6" points="${pts}" />
+  </svg>`;
+}
+
+function renderTrendChart(timeseries, powerHistory, metric) {
+  const el = document.getElementById("trend-chart");
+  const meta = document.getElementById("trend-meta");
+  if (!timeseries || timeseries.length < 2) {
+    el.innerHTML = '<p class="muted">Not enough hourly buckets to plot yet.</p>';
+    meta.textContent = "";
+    return;
+  }
+
+  const isBytes = metric.endsWith("_bytes");
+  const fmt = isBytes ? fmtBytes : fmtCount;
+  const vals = timeseries.map((b) => Number(b[metric] || 0));
+  const epochs = timeseries.map((b) => Number(b.bucket_start_epoch || 0));
+  const minEp = epochs[0];
+  const maxEp = epochs[epochs.length - 1] || minEp + 3600;
+  const spanEp = Math.max(3600, maxEp - minEp);
+  const maxVal = Math.max(...vals, 1);
+
+  const W = 860;
+  const H = 190;
+  const padL = 74;
+  const padR = 16;
+  const padT = 14;
+  const padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const xOf = (ep) => padL + ((ep - minEp) / spanEp) * plotW;
+  const yOf = (v) => padT + plotH - (v / maxVal) * plotH;
+
+  // Compute shaded standby intervals from power_history
+  const standbyRects = [];
+  let inStandbyStart = null;
+  for (const p of powerHistory || []) {
+    const ts = Number(p.ts || 0);
+    const asleep = p.wakefulness && p.wakefulness !== "Awake";
+    if (asleep && inStandbyStart === null) {
+      inStandbyStart = ts;
+    } else if (!asleep && inStandbyStart !== null) {
+      standbyRects.push([inStandbyStart, ts]);
+      inStandbyStart = null;
+    }
+  }
+  if (inStandbyStart !== null && powerHistory && powerHistory.length) {
+    standbyRects.push([inStandbyStart, Number(powerHistory[powerHistory.length - 1].ts || maxEp)]);
+  }
+
+  const standbySvg = standbyRects
+    .map(([s, e]) => {
+      const cs = Math.max(minEp, s);
+      const ce = Math.min(maxEp, Math.max(e, s + 60));
+      if (ce <= cs) return "";
+      const x1 = xOf(cs);
+      const w = Math.max(3, xOf(ce) - x1);
+      return `<rect x="${x1.toFixed(1)}" y="${padT}" width="${w.toFixed(1)}" height="${plotH}" fill="var(--warn)" opacity="0.18"><title>TV Standby window</title></rect>`;
+    })
+    .join("");
+
+  const coords = timeseries.map((b, i) => [xOf(epochs[i]), yOf(vals[i])]);
+  const linePts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const areaPts = `${padL},${padT + plotH} ${linePts} ${coords[coords.length - 1][0].toFixed(1)},${padT + plotH}`;
+
+  const dotsSvg = timeseries
+    .map((b, i) => {
+      const [x, y] = coords[i];
+      const lbl = `${fmtHour(epochs[i])}: ${fmt(vals[i])}`;
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="var(--accent)"><title>${escapeHtml(lbl)}</title></circle>`;
+    })
+    .join("");
+
+  const midEp = minEp + spanEp / 2;
+  el.innerHTML = `<svg class="trend-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="var(--border)" stroke-dasharray="3,3" />
+    <line x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}" stroke="var(--border)" stroke-dasharray="3,3" />
+    <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="var(--border)" />
+    ${standbySvg}
+    <polygon points="${areaPts}" fill="var(--accent)" opacity="0.14" />
+    <polyline fill="none" stroke="var(--accent)" stroke-width="2.2" points="${linePts}" />
+    ${dotsSvg}
+    <text x="${padL - 8}" y="${padT + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${escapeHtml(fmt(maxVal))}</text>
+    <text x="${padL - 8}" y="${padT + plotH / 2 + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${escapeHtml(fmt(maxVal / 2))}</text>
+    <text x="${padL - 8}" y="${padT + plotH + 4}" text-anchor="end" font-size="11" fill="var(--muted)">0</text>
+    <text x="${padL}" y="${H - 6}" text-anchor="start" font-size="11" fill="var(--muted)">${escapeHtml(fmtHour(minEp))}</text>
+    <text x="${padL + plotW / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--muted)">${escapeHtml(fmtHour(midEp))}</text>
+    <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="11" fill="var(--muted)">${escapeHtml(fmtHour(maxEp))}</text>
+  </svg>`;
+
+  const totalVal = vals.reduce((a, b) => a + b, 0);
+  const avgVal = totalVal / vals.length;
+  meta.textContent = `Buckets: ${timeseries.length} hourly | Total: ${fmt(totalVal)} | Peak: ${fmt(maxVal)}/hr | Avg: ${fmt(avgVal)}/hr`;
+}
+
 function escapeHtml(s) {
   return String(s ?? "")
     .replaceAll("&", "&amp;")
@@ -85,6 +206,9 @@ async function refreshAll() {
   document.getElementById("m-leaks-sub").textContent = `Coverage: ${samples.awake || 0} Awake / ${samples.standby || 0} Standby polls`;
   document.getElementById("m-sockets").textContent = `${sum.wan_sockets || 0} WAN / ${sum.dns_bypass_sockets || 0} bypass`;
   document.getElementById("m-dns-sub").textContent = `DNS logged (${hours}h): ${sum.dns_queries || 0} queries (${sum.dns_domains || 0} domains)`;
+
+  const metric = document.getElementById("trend-metric").value || "tx_bytes";
+  renderTrendChart(overview.timeseries || [], overview.power_history || [], metric);
 
   // Actionable Insights & Alerts
   const insightsEl = document.getElementById("insights-list");
@@ -173,7 +297,7 @@ async function refreshAll() {
   // Top talkers
   const tbTalkers = document.getElementById("tbody-talkers");
   if (!talkers.items.length) {
-    tbTalkers.innerHTML = '<tr><td colspan="5" class="muted">No traffic samples recorded yet.</td></tr>';
+    tbTalkers.innerHTML = '<tr><td colspan="6" class="muted">No traffic samples recorded yet.</td></tr>';
   } else {
     tbTalkers.innerHTML = talkers.items
       .slice(0, 25)
@@ -181,6 +305,7 @@ async function refreshAll() {
         (r) => `<tr>
           <th>${escapeHtml(r.primary_label)} <span class="muted mono">(${r.uid})</span></th>
           <td><span class="badge badge-${escapeHtml(r.category)}">${escapeHtml(r.category)}</span></td>
+          <td>${renderInlineSparkline(r.tx_series)}</td>
           <td class="mono">${fmtBytes(r.tx_bytes)}</td>
           <td class="mono">${fmtBytes(r.rx_bytes)}</td>
           <td class="mono">${fmtBytes(r.standby_tx_bytes)}</td>
@@ -224,6 +349,9 @@ document.getElementById("btn-refresh").addEventListener("click", () => {
   refreshAll().catch(console.error);
 });
 document.getElementById("window-select").addEventListener("change", () => {
+  refreshAll().catch(console.error);
+});
+document.getElementById("trend-metric").addEventListener("change", () => {
   refreshAll().catch(console.error);
 });
 document.getElementById("cat-filter").addEventListener("change", () => {

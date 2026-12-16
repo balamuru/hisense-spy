@@ -1,8 +1,13 @@
 {
   "id": null,
   "uid": "hisense-tv-privacy",
-  "title": "Hisense Smart Google TV — Passive Privacy & Standby Leaks",
-  "tags": ["hisense", "tv", "privacy", "adb"],
+  "title": "Hisense Smart Google TV \u2014 Passive Privacy & Standby Leaks",
+  "tags": [
+    "hisense",
+    "tv",
+    "privacy",
+    "adb"
+  ],
   "timezone": "browser",
   "schemaVersion": 39,
   "version": 1,
@@ -12,133 +17,311 @@
       "id": 1,
       "type": "stat",
       "title": "ADB Reachable",
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
       "targets": [
-        { "expr": "hisense_tv_up", "refId": "A" }
+        {
+          "expr": "hisense_tv_up",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
       ],
       "fieldConfig": {
         "defaults": {
           "mappings": [
-            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green"
+                }
+              }
+            }
           ]
         }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
       }
     },
     {
       "id": 2,
       "type": "stat",
       "title": "TV Power State",
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
       "targets": [
-        { "expr": "hisense_tv_wakefulness", "refId": "A" }
+        {
+          "expr": "hisense_tv_wakefulness",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
       ],
       "fieldConfig": {
         "defaults": {
           "mappings": [
-            { "type": "value", "options": { "0": { "text": "ASLEEP", "color": "blue" }, "0.5": { "text": "DOZING", "color": "yellow" }, "1": { "text": "AWAKE", "color": "green" } } }
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "ASLEEP",
+                  "color": "blue"
+                },
+                "0.5": {
+                  "text": "DOZING",
+                  "color": "yellow"
+                },
+                "1": {
+                  "text": "AWAKE",
+                  "color": "green"
+                }
+              }
+            }
           ]
         }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
       }
     },
     {
       "id": 3,
       "type": "stat",
       "title": "Hardcoded DNS Bypass Sockets",
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
       "targets": [
-        { "expr": "sum(hisense_tv_dns_bypass_sockets) or vector(0)", "refId": "A" }
-      ]
+        {
+          "expr": "sum(hisense_tv_dns_bypass_sockets) or vector(0)",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
       "id": 4,
       "type": "stat",
       "title": "Vendor Packages (Hisense/VIDAA/MTK)",
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
       "targets": [
-        { "expr": "hisense_tv_vendor_packages_total", "refId": "A" }
-      ]
+        {
+          "expr": "hisense_tv_vendor_packages_total",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
       "id": 5,
       "type": "timeseries",
       "title": "Standby TX Leak Rate by Package (Bytes/s while TV Asleep)",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
       "targets": [
         {
           "expr": "rate(hisense_tv_standby_tx_bytes_total[5m])",
           "legendFormat": "{{package_group}} [{{category}}]",
-          "refId": "A"
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "Bps" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
       "id": 6,
       "type": "timeseries",
       "title": "Active WAN Sockets by Category",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
       "targets": [
         {
           "expr": "sum by (category, scope) (hisense_tv_active_sockets{scope=~\"wan_.*|dns_bypass\"})",
           "legendFormat": "{{category}} ({{scope}})",
-          "refId": "A"
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
       "id": 7,
       "type": "bargauge",
-      "title": "Top Talkers — 24h Window TX Bytes",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "title": "Top Talkers \u2014 24h Window TX Bytes",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
       "targets": [
         {
           "expr": "topk(10, hisense_tv_uid_window_tx_bytes)",
           "legendFormat": "{{package_group}} [{{category}}]",
-          "refId": "A"
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "bytes" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
       "id": 8,
       "type": "table",
       "title": "Privacy Audit Flags (Risk: 3=High, 2=Medium, 1=Info, 0=Low)",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
       "targets": [
         {
           "expr": "hisense_tv_privacy_flag",
           "format": "table",
           "instant": true,
-          "refId": "A"
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
       "id": 9,
       "type": "table",
       "title": "Active Actionable Alerts & Insights",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
       "targets": [
         {
           "expr": "hisense_tv_active_alerts",
           "format": "table",
           "instant": true,
-          "refId": "A"
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
       "id": 10,
       "type": "timeseries",
       "title": "DNS Queries by Category (ACR / Hisense / Google / Streaming)",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
       "targets": [
         {
           "expr": "sum by (domain_category) (rate(hisense_tv_dns_queries_total[5m]))",
           "legendFormat": "{{domain_category}}",
-          "refId": "A"
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
-      ]
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     }
   ]
 }

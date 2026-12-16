@@ -66,6 +66,29 @@
       </div>
     </section>
 
+    <section class="panel" aria-labelledby="trend-heading">
+      <div class="panel-header">
+        <h2 id="trend-heading">Network Volume &amp; Standby Trend</h2>
+        <div class="trend-controls">
+          <span class="legend-item"><span class="legend-swatch swatch-line"></span>Volume</span>
+          <span class="legend-item"><span class="legend-swatch swatch-standby"></span>TV Asleep</span>
+          <label class="filter-label">
+            Series:
+            <select id="trend-metric" aria-label="Network trend metric">
+              <option value="tx_bytes" selected>TX Bytes (Uploads)</option>
+              <option value="rx_bytes">RX Bytes (Downloads)</option>
+              <option value="tx_packets">TX Packets</option>
+              <option value="rx_packets">RX Packets</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="trend-chart" class="trend-chart" role="img" aria-label="Network traffic trend chart">
+        <p class="muted">Loading trend…</p>
+      </div>
+      <p class="hint mono" id="trend-meta"></p>
+    </section>
+
     <section class="panel">
       <div class="panel-header">
         <h2 id="standby-heading">Standby Leak Watchlist (TX while TV Asleep)</h2>
@@ -174,13 +197,14 @@
             <tr>
               <th>Package / UID</th>
               <th>Category</th>
+              <th>TX Trend</th>
               <th>TX Bytes</th>
               <th>RX Bytes</th>
               <th>Standby TX</th>
             </tr>
           </thead>
           <tbody id="tbody-talkers">
-            <tr><td colspan="5" class="muted">Loading…</td></tr>
+            <tr><td colspan="6" class="muted">Loading…</td></tr>
           </tbody>
         </table>
       </div>

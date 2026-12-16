@@ -107,7 +107,7 @@ Use `./manage.sh` (interactive menu or shortcuts) or `docker compose` directly:
 
 | Mount / Volume | Container Path | Mode | Purpose & Notes |
 | :--- | :--- | :--- | :--- |
-| `./data` (host bind mount) | `/data` | `rw` | Persists **everything** for `hisense-spy`: SQLite DB (`/data/telemetry.db` + WAL files), cached TV state (`/data/device_state.json`), and ADB RSA keys (`/data/.android/adbkey*`). Must be writable by container `UID 1000` (`mkdir -p ./data/.android` before first start; if your host user is not UID 1000, run `sudo chown -R 1000:1000 ./data`). |
+| `./data` (host bind mount) | `/data` | `rw` | Persists **everything** for `hisense-spy`: SQLite DB (`/data/telemetry.db` + WAL files), cached TV state (`/data/device_state.json`), and ADB RSA keys (`/data/.android/adbkey*`). Pre-create with `mkdir -p ./data/.android`. On **Rootless Docker** (e.g., Raspberry Pi rootless), `./manage.sh` auto-detects rootless mode and sets `DOCKER_USER=0:0` (which maps safely to your host user); if running `docker compose` manually on rootless Docker, add `DOCKER_USER=0:0` to `.env`. |
 | `./deploy/grafana/prometheus.yml` | `/etc/prometheus/prometheus.yml` | `ro` | Prometheus scrape config (`hisense-spy:9108`). Only used with `--profile grafana`. |
 | `./deploy/grafana/provisioning/*` | `/etc/grafana/provisioning/*` | `ro` | Auto-provisions the Prometheus datasource and **Hisense TV** Grafana dashboard. Only used with `--profile grafana`. |
 | `prometheus_data` (named volume) | `/prometheus` | `rw` | 30-day Prometheus TSDB storage (auto-created by Docker with `--profile grafana`). |
@@ -240,7 +240,7 @@ hisense-spy/
 │       ├── prometheus.py           # Optional Prometheus /metrics exporter
 │       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
 ├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
-├── tests/                          # 72 offline pytest assertions + scrubbed TV fixtures
+├── tests/                          # 74 offline pytest assertions + scrubbed TV fixtures
 ├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules
 └── .agents/skills/hisense-tv-spy/  # Living project skill & empirical learnings log
 ```
@@ -265,7 +265,7 @@ hisense-spy/
 
 ## Testing
 
-All 72 automated tests run completely offline using scrubbed fixtures in `tests/fixtures/`:
+All 74 automated tests run completely offline using scrubbed fixtures in `tests/fixtures/`:
 ```bash
 uv run pytest -v
 ```

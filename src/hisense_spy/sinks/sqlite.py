@@ -695,7 +695,7 @@ class TelemetryRepository:
     def get_traffic_timeseries(
         self, *, hours: float = 24.0, now: float | None = None
     ) -> list[dict[str, Any]]:
-        """Return hourly aggregate XT buckets or live delta points for charting."""
+        """Return hourly aggregate XT buckets (bytes + packet counts) for plotting."""
         conn = self._open()
         try:
             max_row = conn.execute(
@@ -708,7 +708,9 @@ class TelemetryRepository:
                 SELECT
                     bucket_start_epoch,
                     SUM(rx_bytes) AS rx_bytes,
-                    SUM(tx_bytes) AS tx_bytes
+                    SUM(tx_bytes) AS tx_bytes,
+                    SUM(rx_packets) AS rx_packets,
+                    SUM(tx_packets) AS tx_packets
                 FROM netstats_buckets
                 WHERE section = 'xt' AND bucket_start_epoch >= ?
                 GROUP BY bucket_start_epoch
@@ -717,6 +719,55 @@ class TelemetryRepository:
                 (since_epoch,),
             ).fetchall()
             return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_uid_tx_series(
+        self, *, hours: float = 24.0
+    ) -> dict[int, list[int]]:
+        """Return ordered per-UID TX byte bucket lists for inline sparklines."""
+        conn = self._open()
+        try:
+            max_row = conn.execute(
+                "SELECT MAX(bucket_start_epoch) AS m FROM netstats_buckets WHERE section = 'uid'"
+            ).fetchone()
+            max_epoch = max_row["m"] if max_row and max_row["m"] else 0
+            if not max_epoch:
+                return {}
+            since_epoch = max(0, max_epoch - int(hours * 3600))
+            # Build uniform bucket axis so sparklines align across UIDs
+            epochs = [
+                r["bucket_start_epoch"]
+                for r in conn.execute(
+                    """
+                    SELECT DISTINCT bucket_start_epoch
+                    FROM netstats_buckets
+                    WHERE section = 'uid' AND bucket_start_epoch >= ?
+                    ORDER BY bucket_start_epoch ASC
+                    """,
+                    (since_epoch,),
+                ).fetchall()
+            ]
+            if not epochs:
+                return {}
+            rows = conn.execute(
+                """
+                SELECT uid, bucket_start_epoch, SUM(tx_bytes) AS tx_bytes
+                FROM netstats_buckets
+                WHERE section = 'uid' AND bucket_start_epoch >= ?
+                GROUP BY uid, bucket_start_epoch
+                """,
+                (since_epoch,),
+            ).fetchall()
+            by_uid_epoch: dict[int, dict[int, int]] = {}
+            for r in rows:
+                by_uid_epoch.setdefault(int(r["uid"]), {})[int(r["bucket_start_epoch"])] = int(
+                    r["tx_bytes"] or 0
+                )
+            return {
+                uid: [em.get(ep, 0) for ep in epochs]
+                for uid, em in by_uid_epoch.items()
+            }
         finally:
             conn.close()
 

@@ -104,6 +104,7 @@ def test_grafana_dashboard_json_valid_and_references_real_metrics() -> None:
     valid_promql_names = set(metric_names) | {f"{m}_total" for m in metric_names}
 
     for panel in dashboard["panels"]:
+        assert panel["datasource"]["uid"] == "prometheus"
         for target in panel.get("targets", []):
             expr = target["expr"]
             refs = re.findall(r"hisense_tv_[a-z0-9_]+", expr)

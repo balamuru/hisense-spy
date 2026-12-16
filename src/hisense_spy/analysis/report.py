@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
+from hisense_spy.analysis.plots import braille_plot, braille_sparkline
 from hisense_spy.sinks.sqlite import TelemetryRepository
 
 
@@ -37,9 +39,17 @@ def build_digest(
     insights = repo.get_insights(hours=hours, now=now)
     audit = repo.get_latest_audit()
     devices = repo.get_devices()
+    timeseries = repo.get_traffic_timeseries(hours=hours, now=now)
+    uid_tx_series = repo.get_uid_tx_series(hours=hours)
 
     awake_n = sum(1 for p in power_hist if p.get("wakefulness") == "Awake")
     standby_n = sum(1 for p in power_hist if p.get("wakefulness") != "Awake")
+
+    top_with_series: list[dict[str, Any]] = []
+    for row in talkers[:15]:
+        item = dict(row)
+        item["tx_series"] = uid_tx_series.get(int(row["uid"]), [])
+        top_with_series.append(item)
 
     return {
         "hours": hours,
@@ -57,15 +67,19 @@ def build_digest(
             "standby_leak_tx_bytes": sum(int(r.get("standby_tx_bytes") or 0) for r in leaks),
             "total_tx_bytes": sum(int(r.get("tx_bytes") or 0) for r in talkers),
             "total_rx_bytes": sum(int(r.get("rx_bytes") or 0) for r in talkers),
+            "total_tx_packets": sum(int(b.get("tx_packets") or 0) for b in timeseries),
+            "total_rx_packets": sum(int(b.get("rx_packets") or 0) for b in timeseries),
             "wan_sockets": len(wan_sockets),
             "dns_domains": len(dns_summary),
             "dns_queries": sum(int(d.get("query_count") or 0) for d in dns_summary),
         },
         "insights": insights,
         "standby_leaks": leaks,
-        "top_talkers": talkers[:15],
+        "top_talkers": top_with_series,
         "wan_sockets": wan_sockets,
         "dns_summary": dns_summary[:25],
+        "timeseries": timeseries,
+        "power_history": power_hist,
     }
 
 
@@ -131,10 +145,31 @@ def format_digest_text(digest: dict[str, Any]) -> str:
     if talkers:
         lines.append(f"\nTop Talkers (top {min(len(talkers), 8)} by TX):")
         for t in talkers[:8]:
+            spark = braille_sparkline(t.get("tx_series") or [], width=10)
             lines.append(
-                f"  [{t['category']:<14}] {t['primary_label']:<36} "
-                f"TX={fmt_bytes(int(t['tx_bytes'])):>10}  RX={fmt_bytes(int(t['rx_bytes'])):>10}"
+                f"  [{t['category']:<14}] {t['primary_label']:<34} "
+                f"{spark}  TX={fmt_bytes(int(t['tx_bytes'])):>10}  RX={fmt_bytes(int(t['rx_bytes'])):>10}"
             )
+
+    ts_rows = digest.get("timeseries", [])
+    if len(ts_rows) >= 2:
+        tx_vals = [float(b.get("tx_bytes") or 0) for b in ts_rows]
+        tx_pkts = sum(int(b.get("tx_packets") or 0) for b in ts_rows)
+        rx_pkts = sum(int(b.get("rx_packets") or 0) for b in ts_rows)
+        t_start = datetime.fromtimestamp(ts_rows[0]["bucket_start_epoch"]).strftime("%H:%M")
+        t_end = datetime.fromtimestamp(ts_rows[-1]["bucket_start_epoch"]).strftime("%H:%M")
+        lines.append("")
+        lines.append(
+            braille_plot(
+                tx_vals,
+                width=48,
+                height=5,
+                title=f"Hourly TX Volume Trend ({len(ts_rows)} buckets | Packets: {tx_pkts:,} TX / {rx_pkts:,} RX):",
+                fmt_value=fmt_bytes,
+                x_start_label=t_start,
+                x_end_label=t_end,
+            )
+        )
 
     dns_summary = digest.get("dns_summary", [])
     if dns_summary:

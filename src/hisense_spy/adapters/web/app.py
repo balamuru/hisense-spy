@@ -192,6 +192,7 @@ def create_app(
             },
             "categories": by_cat,
             "timeseries": timeseries,
+            "power_history": power_hist,
         }
 
     @app.get("/api/insights")
@@ -218,10 +219,16 @@ def create_app(
         hours: float = Query(default=24.0, ge=1.0, le=720.0),
         category: str | None = Query(default=None),
     ) -> dict[str, Any]:
+        uid_series = repo.get_uid_tx_series(hours=hours)
+        items = []
+        for row in repo.get_top_talkers(hours=hours, category=category):
+            item = dict(row)
+            item["tx_series"] = uid_series.get(int(row["uid"]), [])
+            items.append(item)
         return {
             "hours": hours,
             "category": category,
-            "items": repo.get_top_talkers(hours=hours, category=category),
+            "items": items,
         }
 
     @app.get("/api/standby-leaks")

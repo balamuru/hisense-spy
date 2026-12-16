@@ -2,6 +2,9 @@ services:
   hisense-spy:
     image: ${HISENSE_SPY_IMAGE:-vinaybalamuru/hisense-spy}:${IMAGE_TAG:-latest}
     container_name: hisense-spy
+    # Standard Docker uses 1000:1000 (non-root `hisense`).
+    # Rootless Docker maps your host user to container 0:0 (auto-detected by manage.sh, or set DOCKER_USER=0:0 in .env).
+    user: "${DOCKER_USER:-1000:1000}"
     restart: unless-stopped
     env_file:
       - path: .env
@@ -65,7 +68,9 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
       GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-hisense-spy}"
+      GF_SERVER_ROOT_URL: "${GRAFANA_ROOT_URL:-http://localhost:3000}"
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/hisense-tv-overview.json
     volumes:
       - ./deploy/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./deploy/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro

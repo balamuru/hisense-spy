@@ -14,6 +14,7 @@ from hisense_spy.analysis.endpoints import (
     enrich_sockets,
 )
 from hisense_spy.analysis.insights import AlertInsight, evaluate_insights
+from hisense_spy.analysis.plots import braille_plot, braille_sparkline
 from hisense_spy.analysis.report import (
     build_digest,
     fmt_bytes,
@@ -26,6 +27,8 @@ __all__ = [
     "DeltaTracker",
     "RdnsResolver",
     "UidCatalog",
+    "braille_plot",
+    "braille_sparkline",
     "build_digest",
     "build_privacy_audit",
     "classify_endpoint",

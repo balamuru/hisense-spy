@@ -6,6 +6,11 @@ cd "$(dirname "$0")"
 COMPOSE=(-f docker-compose.yml)
 COMPOSE_LOCAL=(-f docker-compose.yml -f docker-compose.local-build.yml)
 
+# In Rootless Docker, host UID 1000 maps to container 0:0; auto-detect so ./data is writable
+if [[ -z "${DOCKER_USER:-}" ]] && docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -qi 'rootless'; then
+    export DOCKER_USER="0:0"
+fi
+
 ensure_adb_keys() {
     mkdir -p ./data/.android
     if [[ ! -f ./data/.android/adbkey && -f "${HOME}/.android/adbkey" ]]; then
