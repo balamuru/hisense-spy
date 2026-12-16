@@ -40,7 +40,7 @@ start_detached() {
         docker compose "${COMPOSE_BASE[@]}" --profile grafana up -d
         echo ""
         echo "Stack started!"
-        echo "  Web UI:     http://localhost:${WEB_PORT:-8080}"
+        echo "  Web UI:     http://localhost:${WEB_PORT:-8555}"
         echo "  Metrics:    http://localhost:${PROMETHEUS_PORT:-9108}/metrics"
         echo "  Prometheus: http://localhost:${PROMETHEUS_UI_PORT:-9090}"
         echo "  Grafana:    http://localhost:${GRAFANA_PORT:-3000} (default: admin / hisense-spy)"
@@ -49,7 +49,7 @@ start_detached() {
         docker compose "${COMPOSE_BASE[@]}" up -d
         echo ""
         echo "Stack started!"
-        echo "  Web UI:  http://localhost:${WEB_PORT:-8080}"
+        echo "  Web UI:  http://localhost:${WEB_PORT:-8555}"
         echo "  Metrics: http://localhost:${PROMETHEUS_PORT:-9108}/metrics"
     fi
 }
@@ -70,7 +70,7 @@ start_local_build() {
         docker compose "${COMPOSE_LOCAL[@]}" --profile grafana up --build -d
         echo ""
         echo "Local stack started!"
-        echo "  Web UI:     http://localhost:${WEB_PORT:-8080}"
+        echo "  Web UI:     http://localhost:${WEB_PORT:-8555}"
         echo "  Metrics:    http://localhost:${PROMETHEUS_PORT:-9108}/metrics"
         echo "  Grafana:    http://localhost:${GRAFANA_PORT:-3000}"
     else
@@ -78,7 +78,7 @@ start_local_build() {
         docker compose "${COMPOSE_LOCAL[@]}" up --build -d
         echo ""
         echo "Local stack started!"
-        echo "  Web UI:  http://localhost:${WEB_PORT:-8080}"
+        echo "  Web UI:  http://localhost:${WEB_PORT:-8555}"
         echo "  Metrics: http://localhost:${PROMETHEUS_PORT:-9108}/metrics"
     fi
 }

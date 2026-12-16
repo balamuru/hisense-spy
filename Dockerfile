@@ -17,7 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PROMETHEUS_HOST=0.0.0.0 \
     PROMETHEUS_PORT=9108 \
     WEB_HOST=0.0.0.0 \
-    WEB_PORT=8080
+    WEB_PORT=8555
 
 # Install native architecture Debian adb (works on amd64 and arm64/Raspberry Pi)
 RUN apt-get update \
@@ -38,10 +38,10 @@ RUN pip install --no-cache-dir ".[all]"
 
 USER hisense
 
-EXPOSE 8080 9108
+EXPOSE 8555 9108
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python3 -c "import os, urllib.request; port = os.environ.get('WEB_PORT', '8080'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/health', timeout=3)" || exit 1
+    CMD python3 -c "import os, urllib.request; port = os.environ.get('WEB_PORT', '8555'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/health', timeout=3)" || exit 1
 
 ENTRYPOINT ["hisense-spy"]
 CMD ["run"]

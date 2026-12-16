@@ -99,3 +99,18 @@ def test_manage_and_publish_scripts_syntax_and_dry_run() -> None:
     assert "vinaybalamuru/hisense-spy:0.1.0" in dry.stdout
     assert "vinaybalamuru/hisense-spy:v0.1.0" in dry.stdout
     assert "linux/amd64,linux/arm64" in dry.stdout
+
+
+def test_github_actions_docker_workflow_valid() -> None:
+    wf_path = ROOT / ".github" / "workflows" / "docker-build-push.yml"
+    assert wf_path.is_file()
+    text = wf_path.read_text(encoding="utf-8")
+    assert "branches:" in text and "- main" in text
+    assert "uv run pytest -v" in text
+    assert "docker/setup-qemu-action@v3" in text
+    assert "docker/setup-buildx-action@v3" in text
+    assert "docker/login-action@v3" in text
+    assert "DOCKER_HUB_USERNAME" in text
+    assert "DOCKER_HUB_TOKEN" in text
+    assert "linux/amd64,linux/arm64" in text
+    assert "hisense-spy" in text

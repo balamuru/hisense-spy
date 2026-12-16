@@ -71,7 +71,7 @@ hisense-spy/
 │       ├── prometheus.py           # Optional Prometheus /metrics exporter
 │       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
 ├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
-├── tests/                          # 71 offline pytest assertions + scrubbed TV fixtures
+├── tests/                          # 72 offline pytest assertions + scrubbed TV fixtures
 ├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules
 └── .agents/skills/hisense-tv-spy/  # Living project skill & empirical learnings log
 ```
@@ -113,7 +113,7 @@ uv run hisense-spy status --discover --save      # list LAN TVs and refresh cach
 uv run hisense-spy run --readonly --sqlite ./data/telemetry.db
 ```
 
-- **Web Dashboard & Digest UI:** `http://127.0.0.1:8080/` *(includes `1h / 8h / 24h / 7d` window selector and one-click `.md` / `.json` export via `/api/report`)*
+- **Web Dashboard & Digest UI:** `http://127.0.0.1:8555/` *(includes `1h / 8h / 24h / 7d` window selector and one-click `.md` / `.json` export via `/api/report`)*
 - **Prometheus Metrics:** `http://127.0.0.1:9108/metrics`
 
 ### 2. Use the Core Library Directly (Zero Web/Grafana Dependencies)
@@ -148,7 +148,7 @@ engine.close()
 | `ENABLE_RDNS` / `SCRUB_PII` | `true` / `true` | Cached parallel reverse DNS on WAN IPs; mandatory PII scrubbing |
 | `ENABLE_SQLITE` / `SQLITE_PATH` | `true` / `./data/telemetry.db` | WAL-mode SQLite persistence (`RETENTION_DAYS=30`) |
 | `ENABLE_PROMETHEUS` / `PROMETHEUS_PORT` | `true` / `9108` | Prometheus `/metrics` exporter |
-| `ENABLE_WEB` / `WEB_PORT` | `true` / `8080` | Basic FastAPI + HTML/JS dashboard |
+| `ENABLE_WEB` / `WEB_PORT` | `true` / `8555` | Basic FastAPI + HTML/JS dashboard |
 | `ENABLE_DNS_PROXY` / `DNS_PORT` | `false` / `5353` | Optional passive UDP DNS forwarder (`DNS_UPSTREAM=1.1.1.1:53`; use port `53` on Pi/Docker) |
 | `ENABLE_JSONL` / `JSONL_PATH` | `false` / `./data/events.jsonl` | Optional newline-delimited JSON event stream |
 
@@ -173,7 +173,16 @@ Run `./manage.sh` for the interactive console menu, or use direct subcommands:
 ./manage.sh push            # Build & push multi-arch (amd64 + arm64) to Docker Hub
 ```
 
-### Publishing Multi-Arch Images to Docker Hub (`vinaybalamuru/hisense-spy`)
+### Automated CI/CD (GitHub Actions → Docker Hub)
+[.github/workflows/docker-build-push.yml](.github/workflows/docker-build-push.yml) automatically runs the full offline `pytest` suite and builds & pushes a multi-arch (`linux/amd64`, `linux/arm64`) image to `vinaybalamuru/hisense-spy` on every push to `main` or `v*` tag (and tests/builds without pushing on PRs).
+
+Configure two GitHub Actions repository secrets (matching your `candlestocks` convention):
+```bash
+gh secret set DOCKER_HUB_USERNAME --body "vinaybalamuru"
+gh secret set DOCKER_HUB_TOKEN    # paste a Docker Hub Read/Write access token
+```
+
+### Publishing Multi-Arch Images Manually (`vinaybalamuru/hisense-spy`)
 Make sure you are logged in (`docker login`), then run:
 ```bash
 ./scripts/publish-image.sh                # pushes :latest and :<pyproject version> (linux/amd64,linux/arm64)
@@ -190,7 +199,7 @@ Make sure you are logged in (`docker login`), then run:
    ```bash
    docker compose pull && docker compose up -d
    ```
-   - **Web UI:** `http://<host-ip>:8080/`
+   - **Web UI:** `http://<host-ip>:8555/`
    - **Prometheus `/metrics`:** `http://<host-ip>:9108/metrics`
 3. **Pull & run full observability stack (+ Prometheus & Provisioned Grafana):**
    ```bash
@@ -223,7 +232,7 @@ Make sure you are logged in (`docker login`), then run:
 
 ## Testing
 
-All 71 automated tests (parsers, PII scrubbing, read-only guardrails, discovery/self-healing, insights/alerts, passive DNS wire parsing & IP-to-domain joins, delta/standby math, core dependency isolation, SQLite repo, Prometheus cardinality, FastAPI REST/SSE, and Docker/script validation) run completely offline using scrubbed fixtures in `tests/fixtures/`:
+All 72 automated tests (parsers, PII scrubbing, read-only guardrails, discovery/self-healing, insights/alerts, passive DNS wire parsing & IP-to-domain joins, delta/standby math, core dependency isolation, SQLite repo, Prometheus cardinality, FastAPI REST/SSE, and Docker/CI/script validation) run completely offline using scrubbed fixtures in `tests/fixtures/`:
 
 ```bash
 uv run pytest -v

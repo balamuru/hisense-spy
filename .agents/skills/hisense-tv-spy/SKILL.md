@@ -36,7 +36,7 @@ description: >-
 Preferred project CLI (loads `.env` automatically, enforces read-only allowlist, PII scrubbing, and auto-detects `.tools/platform-tools/adb` or system `adb`):
 
 ```bash
-uv run hisense-spy run                  # unified service: auto-discovery, SQLite, insights, Web UI (:8080), Prometheus (:9108) (+ optional --dns-port / --readonly)
+uv run hisense-spy run                  # unified service: auto-discovery, SQLite, insights, Web UI (:8555), Prometheus (:9108) (+ optional --dns-port / --readonly)
 uv run hisense-spy status               # actionable digest from SQLite (or live ADB probe if no DB / --live)
 uv run hisense-spy status --discover --save   # SSDP + Cast :8008 LAN discovery -> ./data/device_state.json
 ```

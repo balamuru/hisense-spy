@@ -27,7 +27,7 @@ services:
     #   DNS_PORT: "53"
     #   DNS_UPSTREAM: "1.1.1.1:53"
     ports:
-      - "${WEB_PORT:-8080}:8080"
+      - "${WEB_PORT:-8555}:8555"
       - "${PROMETHEUS_PORT:-9108}:9108"
       # - "53:53/udp"
     volumes:

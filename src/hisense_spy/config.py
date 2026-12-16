@@ -131,7 +131,7 @@ class Settings:
 
     enable_web: bool = True
     web_host: str = "0.0.0.0"
-    web_port: int = 8080
+    web_port: int = 8555
 
     enable_dns_proxy: bool = False
     dns_host: str = "0.0.0.0"
