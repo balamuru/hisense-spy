@@ -74,7 +74,7 @@ Create `./data/.android` **before** the first container start so it is owned by 
 ```bash
 mkdir -p ./data/.android
 ```
-*(If you already authorized this TV from another machine, copy its `~/.android/adbkey` and `~/.android/adbkey.pub` into `./data/.android/` with `chmod 600 ./data/.android/adbkey` to skip re-pairing on the TV screen.)*
+*(If your host runs **Rootless Docker** and you use `docker compose` directly instead of `./manage.sh`, also add `DOCKER_USER=0:0` to `.env` — `./manage.sh` detects Rootless Docker automatically. If you already authorized this TV from another machine, copy `~/.android/adbkey*` into `./data/.android/` with `chmod 600 ./data/.android/adbkey` to skip re-pairing.)*
 
 ### 3. Configure TV Discovery for Docker
 Because Docker's default bridge network isolates LAN SSDP multicast (`239.255.255.250:1900`), pick **one** on a fresh machine:
@@ -191,6 +191,7 @@ No `.env` file is required — all settings have defaults (see [.env.example](.e
 | `ENABLE_DNS_PROXY` / `DNS_PORT` | `false` / `5353` | Optional passive UDP DNS forwarder (`DNS_UPSTREAM=1.1.1.1:53`; use port `53` on Pi/Docker) |
 | `ENABLE_JSONL` / `JSONL_PATH` | `false` / `./data/events.jsonl` | Optional newline-delimited JSON event stream |
 | `HISENSE_SPY_IMAGE` / `IMAGE_TAG` | `vinaybalamuru/hisense-spy` / `latest` | Docker Hub image pulled by `docker-compose.yml` |
+| `DOCKER_USER` | `1000:1000` | Container UID:GID — set to `0:0` on Rootless Docker hosts (auto-detected by `./manage.sh`) |
 
 ---
 
