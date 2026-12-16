@@ -8,18 +8,19 @@ services:
         required: false
     environment:
       ADB_BINARY: /usr/bin/adb
-      ADB_KEYS_DIR: /data/adb-keys
+      ADB_KEYS_DIR: /data
       DEVICE_STATE_PATH: /data/device_state.json
       SQLITE_PATH: /data/telemetry.db
       PROMETHEUS_HOST: 0.0.0.0
       WEB_HOST: 0.0.0.0
-    # Note for Raspberry Pi / Linux hosts using TV_HOST=auto (SSDP multicast discovery):
-    # If ./data/device_state.json already has your TV IP, bridge mode works out of the box.
-    # For automatic SSDP multicast re-discovery across DHCP changes inside Docker,
-    # uncomment `network_mode: host` (and comment out `ports:` below).
+    # Fresh machine note:
+    # - In default bridge mode, SSDP multicast (TV_HOST=auto) cannot cross Docker's bridge
+    #   until ./data/device_state.json exists. On a fresh machine, either:
+    #     (a) set `TV_HOST=<your-tv-ip>` in .env (works everywhere, including Grafana network), OR
+    #     (b) on Linux/Raspberry Pi, uncomment `network_mode: host` (and remove `ports:` below)
+    #         for zero-config SSDP auto-discovery + self-healing across DHCP IP changes.
     #
-    # Optional: To enable passive DNS domain logging on Raspberry Pi, uncomment below
-    # (point your TV's DNS to this host IP to correlate WAN sockets with exact domains):
+    # Optional passive DNS logging on Raspberry Pi: uncomment cap_add, DNS env vars, and 53/udp:
     # cap_add:
     #   - NET_BIND_SERVICE
     # environment:
@@ -31,7 +32,9 @@ services:
       - "${PROMETHEUS_PORT:-9108}:9108"
       # - "53:53/udp"
     volumes:
-      # Persists SQLite DB, discovered TV state, and ADB RSA keys (/data/adb-keys)
+      # Single host mount persists SQLite DB (/data/telemetry.db),
+      # discovered TV state (/data/device_state.json), and ADB RSA keys (/data/.android/adbkey*).
+      # Run `mkdir -p ./data/.android` before first `docker compose up` so host UID 1000 owns it.
       - ./data:/data
 
   prometheus:

@@ -22,6 +22,7 @@ from hisense_spy.collector import CollectorEngine
 from hisense_spy.config import Settings, load_settings
 from hisense_spy.discovery import (
     DeviceStateStore,
+    DiscoveryError,
     discover_tvs,
     resolve_tv_host,
     select_tv,
@@ -37,14 +38,25 @@ from hisense_spy.transport.replay import ReplayTransport
 
 
 def _build_transport(
-    settings: Settings, replay_dir: str | None = None
+    settings: Settings,
+    replay_dir: str | None = None,
+    *,
+    allow_unresolved: bool = False,
 ) -> tuple[Transport, str]:
     if replay_dir:
         host = settings.tv_host if settings.tv_host.lower() != "auto" else "192.168.1.100"
         return ReplayTransport.from_fixture_dir(
             Path(replay_dir), serial=f"{host}:{settings.tv_adb_port}"
         ), host
-    resolved_ip, _ = resolve_tv_host(settings)
+    try:
+        resolved_ip, _ = resolve_tv_host(settings)
+    except DiscoveryError as exc:
+        if not allow_unresolved:
+            raise
+        logging.getLogger("hisense_spy.cli").warning(
+            "%s Starting in waiting mode; will keep retrying discovery.", exc
+        )
+        resolved_ip = "auto"
     return (
         AdbTransport(
             host=resolved_ip,
@@ -72,8 +84,10 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
         uvicorn.run(app, host=settings.web_host, port=settings.web_port, log_level="info")
         return 0
 
-    transport, resolved_ip = _build_transport(settings, args.replay_dir)
-    cast = None if args.replay_dir else CastDialClient(resolved_ip, settings.tv_cast_port)
+    transport, resolved_ip = _build_transport(
+        settings, args.replay_dir, allow_unresolved=not args.max_ticks
+    )
+    cast = None if (args.replay_dir or resolved_ip == "auto") else CastDialClient(resolved_ip, settings.tv_cast_port)
 
     sinks: list[TelemetrySink] = []
     sqlite_sink: SqliteSink | None = None

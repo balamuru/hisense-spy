@@ -4,7 +4,7 @@
 
 Decoupled, strictly passive telemetry and privacy analyzer for **Hisense Smart Google TV** (Android TV / Google TV) over local LAN ADB.
 
-Built around a **zero-dependency Python core library** with pluggable sinks and adapters for **CLI**, **SQLite**, **Prometheus + Grafana**, and a **lightweight local Web Dashboard**, packaged as a multi-arch container for both `amd64` Linux and `arm64` **Raspberry Pi**.
+Built around a **zero-dependency Python core library** with pluggable sinks and adapters for **CLI**, **SQLite**, **Prometheus + Grafana**, and a **lightweight local Web Dashboard**, packaged as a multi-arch Docker image (`vinaybalamuru/hisense-spy:latest`) for both `amd64` Linux and `arm64` **Raspberry Pi**.
 
 `hisense-spy` follows an **observe first, decide later** philosophy: inspect what vendor services, ACR/telemetry daemons, MediaTek/Google background services, and streaming apps are doing—especially while the TV is in standby—before changing any TV setting or disabling any package.
 
@@ -20,7 +20,7 @@ Built around a **zero-dependency Python core library** with pluggable sinks and 
 - **Standby Leak Detection:** Correlates live per-UID TX/RX byte deltas with `dumpsys power` (`mWakefulness`) to highlight packages transmitting data while the TV is `Asleep` or `Dozing`.
 - **Android 12 Non-Root Socket Attribution:** Decodes `/proc/net/{tcp,tcp6,udp,udp6}` (IPv4 & IPv6) directly to map active WAN sockets and hardcoded DNS bypasses (e.g., `8.8.8.8:53`) to exact Linux UIDs and Android packages.
 - **Decoupled Core Library:** Zero Web or Prometheus dependencies in `src/hisense_spy/` — connect any combination of CLI, SQLite, Prometheus/Grafana, Web UI, JSONL, or custom Python sinks.
-- **Raspberry Pi Ready:** Single multi-arch `Dockerfile` (`python:3.12-slim` + native Debian `adb`) with persistent ADB RSA key mounting so TV authorization survives container rebuilds.
+- **Raspberry Pi Ready:** Single multi-arch `Dockerfile` (`python:3.12-slim` + native Debian `adb`) with persistent `/data/.android` ADB RSA keys so TV authorization survives container rebuilds.
 
 ---
 
@@ -35,10 +35,12 @@ Hisense Smart Google TV (LAN ADB :5555 + Cast :8008)
     • Mandatory PII Scrubber (deterministic email/token redaction)
     • UID -> Package & Vendor Tagger (Hisense/VIDAA, MediaTek, Google, Streaming)
     • Per-UID Byte Delta Engine & Standby Leak Detector
+    • Actionable Insights & Overnight Digest Builder
+    • Optional Passive UDP DNS Forwarder (RFC 1035 IP -> Domain correlation)
     • CollectorEngine -> error-isolated TelemetrySink fan-out
         │
-        ├──► SqliteSink + TelemetryRepository (WAL mode, rolling retention, dns_events hook)
-        │       └──► Basic Web Dashboard (FastAPI REST + SSE + responsive HTML/JS)
+        ├──► SqliteSink + TelemetryRepository (WAL mode, rolling retention, dns_events)
+        │       └──► Web Dashboard (FastAPI REST + SSE + Digest Export :8555)
         ├──► PrometheusSink (:9108 /metrics, bounded cardinality) ──► Prometheus + Grafana
         ├──► JsonlSink (newline-delimited JSON event stream)
         └──► CLI (`hisense-spy run` | `hisense-spy status`)
@@ -46,59 +48,90 @@ Hisense Smart Google TV (LAN ADB :5555 + Cast :8008)
 
 ---
 
-## Project Layout
+## Step 0: Enable ADB on Your Hisense Google TV (One-Time)
 
-```text
-hisense-spy/
-├── pyproject.toml                  # Zero-dep core + optional [prometheus], [web], [all], [dev]
-├── .env.example                    # Configuration template
-├── Dockerfile                      # Multi-arch (linux/amd64 + linux/arm64) with Debian adb
-├── docker-compose.yml              # Pulls vinaybalamuru/hisense-spy:latest (+ `--profile grafana`)
-├── docker-compose.local-build.yml  # Local development build override
-├── manage.sh                       # Interactive & CLI stack management console
-├── scripts/publish-image.sh        # Multi-arch buildx publisher to Docker Hub
-├── src/hisense_spy/
-│   ├── config.py                   # CLI > OS env > .env > defaults loader
-│   ├── models.py                   # Typed frozen dataclasses
-│   ├── scrub.py                    # Deterministic PII scrubber
-│   ├── collector.py                # Tiered poller, backoff, sink fan-out
-│   ├── cli.py                      # `hisense-spy` CLI entrypoint
-│   ├── transport/                  # AdbTransport (read-only), CastDialClient, ReplayTransport
-│   ├── parsers/                    # Pure str -> Model parsers
-│   ├── analysis/                   # UID catalog, delta/standby tracker, rDNS, privacy audit
-│   ├── sinks/                      # TelemetrySink protocol, SqliteSink/Repository, JsonlSink
-│   └── adapters/
-│       ├── prometheus.py           # Optional Prometheus /metrics exporter
-│       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
-├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
-├── tests/                          # 72 offline pytest assertions + scrubbed TV fixtures
-├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules
-└── .agents/skills/hisense-tv-spy/  # Living project skill & empirical learnings log
-```
-
----
-
-## Prerequisites: Enable ADB on Your Hisense Google TV
-
-1. Assign your TV a static IP (DHCP reservation) in your router.
+1. *(Recommended)* Assign your TV a DHCP reservation (static IP) in your router, or rely on `TV_HOST=auto` SSDP discovery.
 2. On the TV remote, open **Settings → System → About → Android TV OS build** and press **OK** 7 times until Developer Options unlock.
 3. Open **Settings → System → Developer options** and enable **USB debugging** (exposes LAN ADB on port `5555` on Hisense Google TVs).
-4. On first connection, select **"Always allow from this computer"** → **OK** on the TV screen.
+4. On the very first connection from a new machine/container, approve **"Allow USB debugging?"** → **"Always allow from this computer"** → **OK** on the TV screen.
 
 > **Tested Hardware Baseline:** Hisense `SmartTV 4K` (`lushan` / `his9603`, Android 12 / API 31, Linux `5.4.302`).
 
 ---
 
-## Quick Start (Local Development with `uv`)
+## Fresh Machine Setup — Option A: Docker / Raspberry Pi (Recommended)
 
-No `.env` file is required — `hisense-spy` defaults to `TV_HOST=auto` (SSDP/Cast discovery + cached state in `./data/device_state.json`). Create `.env` from `.env.example` only if you want to override defaults (ports, intervals, Grafana password, or a static IP).
+Requires only **Docker + Docker Compose** (`adb` and Python are bundled inside the multi-arch `linux/amd64` + `linux/arm64` image).
 
-### 1. Install & Run
+### 1. Clone the Repo
 ```bash
-# Install core + Prometheus + Web + Dev test extras
-uv sync --extra all --extra dev
+git clone https://github.com/<your-user>/hisense-spy.git
+cd hisense-spy
+```
 
-# Start the unified service (auto-discovery + collector + SQLite + insights + Web UI + Prometheus)
+### 2. Create the Persistent Data Mount (Important!)
+Create `./data/.android` **before** the first container start so it is owned by your non-root host user (`UID 1000`, matching `USER hisense` inside the container) rather than `root`:
+```bash
+mkdir -p ./data/.android
+```
+*(If you already authorized this TV from another machine, copy its `~/.android/adbkey` and `~/.android/adbkey.pub` into `./data/.android/` with `chmod 600 ./data/.android/adbkey` to skip re-pairing on the TV screen.)*
+
+### 3. Configure TV Discovery for Docker
+Because Docker's default bridge network isolates LAN SSDP multicast (`239.255.255.250:1900`), pick **one** on a fresh machine:
+- **Simple (works on Linux, Raspberry Pi, macOS, Windows, and with Grafana):** Create a 1-line `.env` with your TV's LAN IP:
+  ```bash
+  echo "TV_HOST=192.168.1.120" > .env
+  ```
+- **Zero-IP SSDP auto-discovery (Linux / Raspberry Pi only):** Uncomment `network_mode: host` (and remove `ports:`) in `docker-compose.yml` so `TV_HOST=auto` discovers the TV over LAN multicast and self-heals across DHCP renewals.
+
+### 4. Start the Stack
+Use `./manage.sh` (interactive menu or shortcuts) or `docker compose` directly:
+```bash
+./manage.sh           # Interactive 6-option menu
+./manage.sh start     # Pull & start vinaybalamuru/hisense-spy:latest (:8555, :9108)
+./manage.sh grafana   # Pull & start + Prometheus (:9090) & Grafana (:3000)
+./manage.sh build     # Build & start local source changes (docker-compose.local-build.yml)
+./manage.sh stop      # Stop stack
+./manage.sh logs      # Tail logs
+./manage.sh status    # Container status + TV actionable digest
+```
+*(Direct Compose equivalents: `docker compose pull && docker compose up -d`, or `docker compose --profile grafana up -d`.)*
+
+- **Web Dashboard & Digest UI:** `http://<host-ip>:8555/` *(includes `1h / 8h / 24h / 7d` window selector and `.md`/`.json` export)*
+- **Prometheus Metrics:** `http://<host-ip>:9108/metrics`
+- **Grafana (`grafana` profile):** `http://<host-ip>:3000/` *(default `admin` / `hisense-spy`; override via `GRAFANA_ADMIN_PASSWORD` in `.env`)*
+
+---
+
+## Data Mounts & Persistent Volumes
+
+| Mount / Volume | Container Path | Mode | Purpose & Notes |
+| :--- | :--- | :--- | :--- |
+| `./data` (host bind mount) | `/data` | `rw` | Persists **everything** for `hisense-spy`: SQLite DB (`/data/telemetry.db` + WAL files), cached TV state (`/data/device_state.json`), and ADB RSA keys (`/data/.android/adbkey*`). Must be writable by container `UID 1000` (`mkdir -p ./data/.android` before first start; if your host user is not UID 1000, run `sudo chown -R 1000:1000 ./data`). |
+| `./deploy/grafana/prometheus.yml` | `/etc/prometheus/prometheus.yml` | `ro` | Prometheus scrape config (`hisense-spy:9108`). Only used with `--profile grafana`. |
+| `./deploy/grafana/provisioning/*` | `/etc/grafana/provisioning/*` | `ro` | Auto-provisions the Prometheus datasource and **Hisense TV** Grafana dashboard. Only used with `--profile grafana`. |
+| `prometheus_data` (named volume) | `/prometheus` | `rw` | 30-day Prometheus TSDB storage (auto-created by Docker with `--profile grafana`). |
+| `grafana_data` (named volume) | `/var/lib/grafana` | `rw` | Grafana state & custom edits (auto-created by Docker with `--profile grafana`). |
+
+---
+
+## Fresh Machine Setup — Option B: Local Development (`uv` + `adb`)
+
+Requires **Python 3.12+**, **`uv`**, and **`adb`**:
+```bash
+# Install system adb on a fresh machine:
+#   Debian / Ubuntu / Raspberry Pi: sudo apt-get update && sudo apt-get install -y adb
+#   macOS:                          brew install android-platform-tools
+
+git clone https://github.com/<your-user>/hisense-spy.git
+cd hisense-spy
+uv sync --extra all --extra dev
+```
+
+No `.env` file is required when running directly on your LAN — `hisense-spy` defaults to `TV_HOST=auto` (SSDP/Cast discovery + cached state in `./data/device_state.json`) and reuses `~/.android/adbkey`.
+
+```bash
+# Start unified service (auto-discovery + collector + SQLite + insights + Web UI :8555 + Prometheus :9108)
 uv run hisense-spy run          # or simply: uv run hisense-spy
 
 # Optional: also enable passive UDP DNS domain logging (point TV DNS to this host)
@@ -113,16 +146,20 @@ uv run hisense-spy status --discover --save      # list LAN TVs and refresh cach
 uv run hisense-spy run --readonly --sqlite ./data/telemetry.db
 ```
 
-- **Web Dashboard & Digest UI:** `http://127.0.0.1:8555/` *(includes `1h / 8h / 24h / 7d` window selector and one-click `.md` / `.json` export via `/api/report`)*
-- **Prometheus Metrics:** `http://127.0.0.1:9108/metrics`
-
-### 2. Use the Core Library Directly (Zero Web/Grafana Dependencies)
+### Using the Core Library Directly (Zero Web/Grafana Dependencies)
 ```python
-from hisense_spy import AdbTransport, CollectorEngine, SqliteSink, load_settings
+from hisense_spy import (
+    AdbTransport,
+    CollectorEngine,
+    SqliteSink,
+    load_settings,
+    resolve_tv_host,
+)
 
 settings = load_settings()
+tv_ip, _ = resolve_tv_host(settings)
 transport = AdbTransport(
-    settings.tv_host,
+    tv_ip,
     settings.tv_adb_port,
     adb_binary=settings.resolved_adb_binary(),
     keys_dir=settings.adb_keys_dir,
@@ -135,82 +172,78 @@ engine.close()
 
 ---
 
-## Configuration Reference (`.env`)
+## Configuration Reference (Optional `.env`)
+
+No `.env` file is required — all settings have defaults (see [.env.example](.env.example)). Precedence: **CLI flags → OS env → `.env` → defaults**.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `TV_HOST` / `TV_ADB_PORT` | `auto` / `5555` | `auto` discovers via SSDP/Cast and caches IP in `DEVICE_STATE_PATH` (or set an explicit static IP) |
+| `TV_HOST` / `TV_ADB_PORT` | `auto` / `5555` | `auto` discovers via SSDP/Cast and caches IP in `DEVICE_STATE_PATH` (or set explicit TV IP for Docker bridge mode) |
 | `TV_NAME` / `TV_UUID` | *(empty)* | Optional friendly-name or DIAL UUID filter when `TV_HOST=auto` on multi-TV LANs |
-| `DEVICE_STATE_PATH` | `./data/device_state.json` | Persisted runtime TV state (last known IP, UUID, model) — separate from `.env` |
-| `ADB_BINARY` | `auto` | Checks `HISENSE_SPY_ADB`, `./.tools/platform-tools/adb`, then system `PATH` |
-| `ADB_KEYS_DIR` | `./data/adb-keys` | Persistent directory for ADB RSA keys (`ANDROID_USER_HOME` / `ADB_VENDOR_KEYS`) |
+| `DEVICE_STATE_PATH` | `./data/device_state.json` | Persisted runtime TV state (last known IP, UUID, model) — `/data/device_state.json` in Docker |
+| `ADB_BINARY` | `auto` | Checks `HISENSE_SPY_ADB`, `./.tools/platform-tools/adb`, then system `PATH` (`/usr/bin/adb` in Docker) |
+| `ADB_KEYS_DIR` | *(empty locally; `/data` in Docker)* | Directory whose `.android/adbkey*` holds ADB RSA keys (empty uses `~/.android` locally) |
 | `POLL_FAST_SEC` / `POLL_SLOW_SEC` | `15` / `300` | Tiered polling intervals (seconds) |
 | `ENABLE_RDNS` / `SCRUB_PII` | `true` / `true` | Cached parallel reverse DNS on WAN IPs; mandatory PII scrubbing |
 | `ENABLE_SQLITE` / `SQLITE_PATH` | `true` / `./data/telemetry.db` | WAL-mode SQLite persistence (`RETENTION_DAYS=30`) |
 | `ENABLE_PROMETHEUS` / `PROMETHEUS_PORT` | `true` / `9108` | Prometheus `/metrics` exporter |
-| `ENABLE_WEB` / `WEB_PORT` | `true` / `8555` | Basic FastAPI + HTML/JS dashboard |
+| `ENABLE_WEB` / `WEB_PORT` | `true` / `8555` | FastAPI + responsive HTML/JS dashboard & `/api/report` |
 | `ENABLE_DNS_PROXY` / `DNS_PORT` | `false` / `5353` | Optional passive UDP DNS forwarder (`DNS_UPSTREAM=1.1.1.1:53`; use port `53` on Pi/Docker) |
 | `ENABLE_JSONL` / `JSONL_PATH` | `false` / `./data/events.jsonl` | Optional newline-delimited JSON event stream |
+| `HISENSE_SPY_IMAGE` / `IMAGE_TAG` | `vinaybalamuru/hisense-spy` / `latest` | Docker Hub image pulled by `docker-compose.yml` |
 
 ---
 
-## Containerized & Raspberry Pi Deployment (`amd64` & `arm64`)
+## CI/CD & Publishing to Docker Hub
 
-The `Dockerfile` uses `python:3.12-slim` + native Debian `adb`, so the same multi-arch image (`vinaybalamuru/hisense-spy:latest`) runs on both x86_64 PCs and ARM64 Raspberry Pis (Pi 3/4/5).
+[.github/workflows/docker-build-push.yml](.github/workflows/docker-build-push.yml) runs `uv run pytest -v` and publishes a multi-arch (`linux/amd64`, `linux/arm64`) image to `vinaybalamuru/hisense-spy` on every push to `main` or `v*` tag (and runs tests + build without pushing on PRs).
 
-### Quick Management Console (`manage.sh`)
-Run `./manage.sh` for the interactive console menu, or use direct subcommands:
-```bash
-./manage.sh                 # Interactive menu (start, build-local, grafana, logs, status, push, sync-keys)
-./manage.sh build           # Build local changes & start in background
-./manage.sh build-grafana   # Build local changes & start + Prometheus/Grafana
-./manage.sh start           # Pull & start Docker Hub image (vinaybalamuru/hisense-spy:latest)
-./manage.sh start-grafana   # Pull & start Docker Hub image + Prometheus/Grafana
-./manage.sh stop            # Stop stack
-./manage.sh logs            # Tail container logs
-./manage.sh status          # Container status + TV actionable digest
-./manage.sh sync-keys       # Copy ~/.android/adbkey* -> ./data/adb-keys/
-./manage.sh push            # Build & push multi-arch (amd64 + arm64) to Docker Hub
-```
-
-### Automated CI/CD (GitHub Actions → Docker Hub)
-[.github/workflows/docker-build-push.yml](.github/workflows/docker-build-push.yml) automatically runs the full offline `pytest` suite and builds & pushes a multi-arch (`linux/amd64`, `linux/arm64`) image to `vinaybalamuru/hisense-spy` on every push to `main` or `v*` tag (and tests/builds without pushing on PRs).
-
-Configure two GitHub Actions repository secrets (matching your `candlestocks` convention):
+Configure two GitHub Actions repository secrets:
 ```bash
 gh secret set DOCKER_HUB_USERNAME --body "vinaybalamuru"
-gh secret set DOCKER_HUB_TOKEN    # paste a Docker Hub Read/Write access token
+gh secret set DOCKER_HUB_TOKEN    # Docker Hub Read/Write access token
 ```
 
-### Publishing Multi-Arch Images Manually (`vinaybalamuru/hisense-spy`)
-Make sure you are logged in (`docker login`), then run:
+For manual local multi-arch publishing (`docker login` required):
 ```bash
-./scripts/publish-image.sh                # pushes :latest and :<pyproject version> (linux/amd64,linux/arm64)
-./scripts/publish-image.sh --tag v0.1.0   # adds extra tag :v0.1.0
+./manage.sh push
+# or: ./scripts/publish-image.sh --tag v0.1.0
 ```
 
-### Direct Docker Compose Commands (e.g., on Raspberry Pi)
-1. **Sync ADB keys once** (avoids TV re-pairing on rebuilds/migrations):
-   ```bash
-   ./manage.sh sync-keys
-   # or: mkdir -p ./data/adb-keys && cp ~/.android/adbkey ~/.android/adbkey.pub ./data/adb-keys/
-   ```
-2. **Pull & run lean collector + Web UI + `/metrics` (ideal for Raspberry Pi):**
-   ```bash
-   docker compose pull && docker compose up -d
-   ```
-   - **Web UI:** `http://<host-ip>:8555/`
-   - **Prometheus `/metrics`:** `http://<host-ip>:9108/metrics`
-3. **Pull & run full observability stack (+ Prometheus & Provisioned Grafana):**
-   ```bash
-   docker compose --profile grafana up -d
-   ```
-   - **Grafana:** `http://<host-ip>:3000/` (default `admin` / `hisense-spy`, override via `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` in `.env`)
-   - **Pre-provisioned Dashboard:** *Hisense TV → Hisense Smart Google TV — Passive Privacy & Standby Leaks*
-4. **Build locally from source instead of pulling Docker Hub:**
-   ```bash
-   docker compose -f docker-compose.yml -f docker-compose.local-build.yml up --build -d
-   ```
+---
+
+## Project Layout
+
+```text
+hisense-spy/
+├── pyproject.toml                  # Zero-dep core + optional [prometheus], [web], [all], [dev]
+├── .env.example                    # Optional configuration override reference
+├── Dockerfile                      # Multi-arch (linux/amd64 + linux/arm64) with Debian adb
+├── docker-compose.yml              # Pulls vinaybalamuru/hisense-spy:latest (+ `--profile grafana`)
+├── docker-compose.local-build.yml  # Local development build override
+├── manage.sh                       # 6-option management console & CLI shortcuts
+├── scripts/publish-image.sh        # Multi-arch buildx publisher to Docker Hub
+├── .github/workflows/              # Automated test + multi-arch Docker Hub CI/CD
+├── src/hisense_spy/
+│   ├── config.py                   # CLI > OS env > .env > defaults loader
+│   ├── models.py                   # Typed frozen dataclasses
+│   ├── discovery.py                # Stdlib SSDP + Cast :8008 auto-discovery & state cache
+│   ├── dns_proxy.py                # Stdlib RFC 1035 passive UDP DNS forwarder/logger
+│   ├── scrub.py                    # Deterministic PII scrubber
+│   ├── collector.py                # Tiered poller, backoff, self-healing reconnect, sink fan-out
+│   ├── cli.py                      # Consolidated `hisense-spy run | status` CLI
+│   ├── transport/                  # AdbTransport (read-only), CastDialClient, ReplayTransport
+│   ├── parsers/                    # Pure str -> Model parsers
+│   ├── analysis/                   # UID catalog, deltas, IP owner, audit, insights, digest report
+│   ├── sinks/                      # TelemetrySink protocol, SqliteSink/Repository, JsonlSink
+│   └── adapters/
+│       ├── prometheus.py           # Optional Prometheus /metrics exporter
+│       └── web/                    # Optional FastAPI REST/SSE + single-page dashboard
+├── deploy/grafana/                 # Prometheus config + provisioned Grafana dashboard
+├── tests/                          # 72 offline pytest assertions + scrubbed TV fixtures
+├── AGENTS.md                       # Coding-agent safety & recursive self-improvement rules
+└── .agents/skills/hisense-tv-spy/  # Living project skill & empirical learnings log
+```
 
 ---
 
@@ -232,18 +265,10 @@ Make sure you are logged in (`docker login`), then run:
 
 ## Testing
 
-All 72 automated tests (parsers, PII scrubbing, read-only guardrails, discovery/self-healing, insights/alerts, passive DNS wire parsing & IP-to-domain joins, delta/standby math, core dependency isolation, SQLite repo, Prometheus cardinality, FastAPI REST/SSE, and Docker/CI/script validation) run completely offline using scrubbed fixtures in `tests/fixtures/`:
-
+All 72 automated tests run completely offline using scrubbed fixtures in `tests/fixtures/`:
 ```bash
 uv run pytest -v
 ```
-
----
-
-## Roadmap (Future Extensions)
-
-- **AdGuard Home / Pi-hole External Log Ingestion:** Optional poller adapter to import query logs from an existing AdGuard Home or Pi-hole instance directly into the `dns_events` table.
-- **Additional Sinks / Integrations:** Optional MCP server adapter and Webhook/MQTT standby-leak alerting sink.
 
 ---
 

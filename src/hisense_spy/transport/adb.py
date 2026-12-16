@@ -14,7 +14,7 @@ class AdbTransport:
 
     def __init__(
         self,
-        host: str = "192.168.1.120",
+        host: str = "192.168.1.100",
         port: int = 5555,
         adb_binary: str = "adb",
         timeout_sec: float = 10.0,
@@ -41,10 +41,12 @@ class AdbTransport:
         env = dict(os.environ)
         if self.keys_dir:
             keys_path = Path(self.keys_dir).expanduser().resolve()
-            keys_path.mkdir(parents=True, exist_ok=True)
-            # Point ADB_VENDOR_KEYS and HOME/ANDROID_USER_HOME so adb reuses persistent keys
+            (keys_path / ".android").mkdir(parents=True, exist_ok=True)
+            # Debian/upstream adb stores and reads keys at $HOME/.android/adbkey
+            env["HOME"] = str(keys_path)
             env["ANDROID_USER_HOME"] = str(keys_path)
-            env["ADB_VENDOR_KEYS"] = str(keys_path)
+            if (keys_path / "adbkey").is_file():
+                env["ADB_VENDOR_KEYS"] = str(keys_path / "adbkey")
         return env
 
     def _run_adb(self, args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess[str]:
@@ -66,6 +68,9 @@ class AdbTransport:
 
     def connect(self) -> bool:
         """Connect to the TV over ADB TCP and confirm authorized device state."""
+        if not self.host or self.host.lower() == "auto":
+            self._connected = False
+            return False
         res = self._run_adb(["connect", self.serial])
         out = (res.stdout + "\n" + res.stderr).lower()
         if "failed to authenticate" in out or "unauthorized" in out:

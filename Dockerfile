@@ -8,10 +8,9 @@ LABEL org.opencontainers.image.title="hisense-spy" \
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ADB_BINARY=/usr/bin/adb \
-    ADB_KEYS_DIR=/data/adb-keys \
-    HOME=/data/adb-keys \
-    ANDROID_USER_HOME=/data/adb-keys \
-    ADB_VENDOR_KEYS=/data/adb-keys \
+    ADB_KEYS_DIR=/data \
+    HOME=/data \
+    ANDROID_USER_HOME=/data \
     DEVICE_STATE_PATH=/data/device_state.json \
     SQLITE_PATH=/data/telemetry.db \
     PROMETHEUS_HOST=0.0.0.0 \
@@ -24,9 +23,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends adb \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user and persistent data/key directories
+# Create non-root user and persistent data/key directories (adb stores keys in /data/.android/)
 RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin hisense \
-    && mkdir -p /app /data/adb-keys \
+    && mkdir -p /app /data/.android \
     && chown -R hisense:hisense /app /data
 
 WORKDIR /app

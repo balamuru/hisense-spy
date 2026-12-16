@@ -15,8 +15,8 @@ def test_dockerfile_meets_pi_and_security_requirements() -> None:
     assert "apt-get install" in content and "adb" in content
     assert "COPY pyproject.toml README.md LICENSE ./" in content
     assert "USER hisense" in content
-    assert "ADB_KEYS_DIR=/data/adb-keys" in content
-    assert "ANDROID_USER_HOME=/data/adb-keys" in content
+    assert "ADB_KEYS_DIR=/data" in content
+    assert "ANDROID_USER_HOME=/data" in content
     assert "HEALTHCHECK" in content
     assert 'CMD ["run"]' in content
 
