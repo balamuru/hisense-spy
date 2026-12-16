@@ -405,10 +405,19 @@ table.data-table tbody th {
 /* Stack panels in a single grid cell; keep panel elements unstyled for hidden="until-found" */
 .tab-panels {
   display: grid;
+  align-items: start;
 }
 
 .tab-panels > [role="tabpanel"] {
   grid-area: 1 / 1;
+  position: relative;
+  z-index: 1;
+}
+
+.tab-panels > [role="tabpanel"][hidden] {
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
 }
 
 .tab-stack {

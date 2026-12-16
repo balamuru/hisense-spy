@@ -46,6 +46,12 @@ def test_all_rest_endpoints_return_200_and_zero_pii(tmp_path: Path) -> None:
     assert r_idx.text.count('role="tabpanel"') == 4
     assert 'hidden="until-found"' in r_idx.text
 
+    # Guard against CSS Grid stretching hidden="until-found" panels over active tabs
+    r_css = client.get("/static/styles.css")
+    assert r_css.status_code == 200
+    assert "align-items: start;" in r_css.text
+    assert "pointer-events: none;" in r_css.text
+
     for path in (
         "/api/health",
         "/api/overview",
